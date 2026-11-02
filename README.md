@@ -71,23 +71,6 @@
 
 ---
 
-## Workspace Structure
-
-```
-KupoRecords/
-├── crates/
-│   ├── kupo-core/       # Headless engine: AES crypto, vanilla I/O, Memoria SimpleJSON, mod scanner
-│   ├── kupo-cli/        # Command-line inspection and batch scripting tool
-│   └── kupo-gui/        # Native desktop GUI editor (egui/eframe) with custom icon & native themes
-├── deploy.ps1           # Builds release binaries and symlinks into the FFIX game directory
-├── Cargo.toml           # Root workspace manifest
-├── LICENSE              # MIT License
-├── LICENSE-APACHE       # Apache License, Version 2.0
-└── README.md
-```
-
----
-
 ## Installation & Setup
 
 ### Prerequisites
