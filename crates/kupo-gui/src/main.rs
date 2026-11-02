@@ -1325,6 +1325,7 @@ impl eframe::App for KupoApp {
 
         // 0. GLOBAL KEYBOARD ACCESSIBILITY SHORTCUTS
         let any_popup_open = ctx.memory(|mem| mem.any_popup_open());
+        let wants_keyboard = ctx.wants_keyboard_input();
         if !any_popup_open {
             let (
                 ctrl_o,
@@ -1345,6 +1346,14 @@ impl eframe::App for KupoApp {
                 alt4,
                 alt_up,
                 alt_down,
+                plain_up,
+                plain_down,
+                plain_left,
+                plain_right,
+                ctrl_left,
+                ctrl_right,
+                page_up,
+                page_down,
             ) = ctx.input(|i| {
                 (
                     i.modifiers.ctrl && i.key_pressed(egui::Key::O),
@@ -1365,6 +1374,14 @@ impl eframe::App for KupoApp {
                     i.modifiers.alt && i.key_pressed(egui::Key::Num4),
                     i.modifiers.alt && i.key_pressed(egui::Key::ArrowUp),
                     i.modifiers.alt && i.key_pressed(egui::Key::ArrowDown),
+                    !i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowUp),
+                    !i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowDown),
+                    !i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowLeft),
+                    !i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowRight),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowLeft),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowRight),
+                    i.key_pressed(egui::Key::PageUp),
+                    i.key_pressed(egui::Key::PageDown),
                 )
             });
 
@@ -1415,6 +1432,68 @@ impl eframe::App for KupoApp {
                 self.active_tab = EditorTab::Settings;
             }
 
+            const ALL_TABS: [EditorTab; 8] = [
+                EditorTab::Characters,
+                EditorTab::Inventory,
+                EditorTab::KeyItems,
+                EditorTab::TetraMaster,
+                EditorTab::WorldState,
+                EditorTab::StoryProgression,
+                EditorTab::ActiveMods,
+                EditorTab::Settings,
+            ];
+            let cur_tab_idx = ALL_TABS.iter().position(|&t| t == self.active_tab).unwrap_or(0);
+
+            // Natural Arrow & Page Key Navigation (when no text input is actively being typed in)
+            if !wants_keyboard {
+                // Ctrl+Left / Ctrl+Right cycles through main tabs
+                if ctrl_right {
+                    self.active_tab = ALL_TABS[(cur_tab_idx + 1) % ALL_TABS.len()];
+                } else if ctrl_left {
+                    self.active_tab = ALL_TABS[if cur_tab_idx == 0 { ALL_TABS.len() - 1 } else { cur_tab_idx - 1 }];
+                }
+
+                // PageUp / PageDown cycles through Memory Card Slots (1..10)
+                if page_up {
+                    self.active_memory_card = if self.active_memory_card == 0 { SLOT_COUNT - 1 } else { self.active_memory_card - 1 };
+                } else if page_down {
+                    self.active_memory_card = (self.active_memory_card + 1) % SLOT_COUNT;
+                }
+
+                // Alt+Up / Alt+Down (or plain Up/Down when no character/mod editor is loaded) cycles save files in left sidebar
+                if alt_up || alt_down || (self.editor.is_none() && (plain_up || plain_down)) {
+                    if let Some(ref container) = self.container {
+                        let slot = self.active_memory_card.min(SLOT_COUNT - 1);
+                        let mut valid_files = Vec::new();
+                        if self.autosave_preview.as_ref().map(|p| p.has_data).unwrap_or(false) {
+                            valid_files.push((true, 0, 0));
+                        }
+                        for save in 0..SAVE_COUNT_PER_SLOT {
+                            if let Some(p) = container.get_preview(slot, save) {
+                                if p.is_valid_block && p.has_data {
+                                    valid_files.push((false, slot, save));
+                                }
+                            }
+                        }
+                        if !valid_files.is_empty() {
+                            let cur_pos = self.selected_slot_key.and_then(|k| valid_files.iter().position(|&vk| vk == k));
+                            let next_idx = match cur_pos {
+                                Some(pos) => {
+                                    if alt_up || plain_up {
+                                        if pos == 0 { valid_files.len() - 1 } else { pos - 1 }
+                                    } else {
+                                        (pos + 1) % valid_files.len()
+                                    }
+                                }
+                                None => 0,
+                            };
+                            let (auto, s, f) = valid_files[next_idx];
+                            self.select_slot(auto, s, f);
+                        }
+                    }
+                }
+            }
+
             if self.active_tab == EditorTab::Characters {
                 if alt1 {
                     self.char_sub_tab = CharSubTab::StatsAndEquipment;
@@ -1425,17 +1504,33 @@ impl eframe::App for KupoApp {
                 } else if alt4 {
                     self.char_sub_tab = CharSubTab::StatusFlags;
                 }
-                if let Some(ref ed) = self.editor {
-                    if !ed.characters.is_empty() {
-                        if alt_up {
-                            self.selected_char_idx = if self.selected_char_idx == 0 {
-                                ed.characters.len() - 1
-                            } else {
-                                self.selected_char_idx - 1
-                            };
-                        } else if alt_down {
-                            self.selected_char_idx =
-                                (self.selected_char_idx + 1) % ed.characters.len();
+
+                if !wants_keyboard {
+                    const CHAR_TABS: [CharSubTab; 4] = [
+                        CharSubTab::StatsAndEquipment,
+                        CharSubTab::ActiveAbilities,
+                        CharSubTab::SupportAbilities,
+                        CharSubTab::StatusFlags,
+                    ];
+                    let cur_sub = CHAR_TABS.iter().position(|&t| t == self.char_sub_tab).unwrap_or(0);
+                    if plain_left {
+                        self.char_sub_tab = CHAR_TABS[if cur_sub == 0 { CHAR_TABS.len() - 1 } else { cur_sub - 1 }];
+                    } else if plain_right {
+                        self.char_sub_tab = CHAR_TABS[(cur_sub + 1) % CHAR_TABS.len()];
+                    }
+
+                    if let Some(ref ed) = self.editor {
+                        if !ed.characters.is_empty() {
+                            if plain_up || alt_up {
+                                self.selected_char_idx = if self.selected_char_idx == 0 {
+                                    ed.characters.len() - 1
+                                } else {
+                                    self.selected_char_idx - 1
+                                };
+                            } else if plain_down || alt_down {
+                                self.selected_char_idx =
+                                    (self.selected_char_idx + 1) % ed.characters.len();
+                            }
                         }
                     }
                 }
@@ -1447,17 +1542,39 @@ impl eframe::App for KupoApp {
                 } else if alt3 {
                     self.mod_inspector_tab = ModInspectorTab::DescriptionAndNotes;
                 }
-                if !self.mod_env.mod_packages.is_empty() {
-                    if alt_up {
-                        self.selected_mod_idx = if self.selected_mod_idx == 0 {
-                            self.mod_env.mod_packages.len() - 1
-                        } else {
-                            self.selected_mod_idx - 1
-                        };
-                    } else if alt_down {
-                        self.selected_mod_idx =
-                            (self.selected_mod_idx + 1) % self.mod_env.mod_packages.len();
+
+                if !wants_keyboard {
+                    const MOD_TABS: [ModInspectorTab; 3] = [
+                        ModInspectorTab::SubMods,
+                        ModInspectorTab::ContributedData,
+                        ModInspectorTab::DescriptionAndNotes,
+                    ];
+                    let cur_mod_sub = MOD_TABS.iter().position(|&t| t == self.mod_inspector_tab).unwrap_or(0);
+                    if plain_left {
+                        self.mod_inspector_tab = MOD_TABS[if cur_mod_sub == 0 { MOD_TABS.len() - 1 } else { cur_mod_sub - 1 }];
+                    } else if plain_right {
+                        self.mod_inspector_tab = MOD_TABS[(cur_mod_sub + 1) % MOD_TABS.len()];
                     }
+
+                    if !self.mod_env.mod_packages.is_empty() {
+                        if plain_up || alt_up {
+                            self.selected_mod_idx = if self.selected_mod_idx == 0 {
+                                self.mod_env.mod_packages.len() - 1
+                            } else {
+                                self.selected_mod_idx - 1
+                            };
+                        } else if plain_down || alt_down {
+                            self.selected_mod_idx =
+                                (self.selected_mod_idx + 1) % self.mod_env.mod_packages.len();
+                        }
+                    }
+                }
+            } else if !wants_keyboard {
+                // In other tabs without sub-navigation, plain Left/Right naturally navigates across main tabs!
+                if plain_right {
+                    self.active_tab = ALL_TABS[(cur_tab_idx + 1) % ALL_TABS.len()];
+                } else if plain_left {
+                    self.active_tab = ALL_TABS[if cur_tab_idx == 0 { ALL_TABS.len() - 1 } else { cur_tab_idx - 1 }];
                 }
             }
         }
@@ -1767,7 +1884,7 @@ impl eframe::App for KupoApp {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
                             RichText::new(format!(
-                                "Keys: Ctrl+1..6 Tabs | Alt+Up/Down Select | Ctrl+F Search | Ctrl+S Save   —   Mods: {} ({} folders) | Items: {}",
+                                "Keys: ↑/↓ Roster/List | ←/→ Subtabs | Ctrl+←/→ Tabs (Ctrl+1..8) | PgUp/PgDn Slots | Ctrl+S Save | Ctrl+F Search   —   Mods: {} ({} folders) | Items: {}",
                                 self.mod_env.mod_packages.len(),
                                 self.mod_env.active_mod_folders.len(),
                                 self.mod_env.items.len(),
@@ -6221,99 +6338,98 @@ impl KupoApp {
                 AppTheme::DarkMagenta,
             ];
 
-            ui.horizontal_wrapped(|ui| {
-                for th in themes {
-                    let th_p = th.palette();
-                    let is_active = self.current_theme == th;
-                    let card_w = 230.0;
-                    let card_h = 100.0;
+            let avail_w = ui.available_width().max(300.0);
+            let num_cols = ((avail_w + 10.0) / 220.0).floor().clamp(1.0, 6.0) as usize;
+            let spacing = 10.0;
+            let card_w = ((avail_w - (num_cols as f32 - 1.0) * spacing) / num_cols as f32).max(160.0);
+            let card_h = 108.0;
 
-                    let resp = Frame::none()
-                        .fill(if is_active {
+            for chunk in themes.chunks(num_cols) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = spacing;
+                    for &th in chunk {
+                        let th_p = th.palette();
+                        let is_active = self.current_theme == th;
+
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(card_w, card_h), Sense::click());
+                        let is_hovered = resp.hovered();
+
+                        let bg_col = if is_active {
                             th_p.bg_selected
-                        } else {
+                        } else if is_hovered {
                             th_p.bg_surface
-                        })
-                        .stroke(Stroke::new(
-                            if is_active { 2.0 } else { 1.0 },
-                            if is_active {
-                                th_p.border_active
-                            } else {
-                                th_p.border_color
-                            },
-                        ))
-                        .rounding(4.0)
-                        .inner_margin(Margin::same(10.0))
-                        .show(ui, |ui| {
-                            ui.set_width(card_w);
-                            ui.set_height(card_h);
-                            ui.vertical(|ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(th_p.name)
-                                            .color(if is_active {
-                                                th_p.accent_gold
-                                            } else {
-                                                th_p.text_primary
-                                            })
-                                            .strong(),
-                                    );
-                                    if is_active {
-                                        ui.with_layout(
-                                            Layout::right_to_left(Align::Center),
-                                            |ui| {
-                                                ui.label(
-                                                    RichText::new("ACTIVE")
-                                                        .color(th_p.accent_green)
-                                                        .strong()
-                                                        .size(10.0),
-                                                );
-                                            },
-                                        );
-                                    }
-                                });
+                        } else {
+                            th_p.bg_panel
+                        };
+                        let border_col = if is_active {
+                            th_p.border_active
+                        } else if is_hovered {
+                            th_p.accent_blue
+                        } else {
+                            th_p.border_color
+                        };
+                        let stroke_w = if is_active { 2.0 } else { 1.0 };
+
+                        ui.painter().rect_filled(rect, 4.0, bg_col);
+                        ui.painter().rect_stroke(rect, 4.0, Stroke::new(stroke_w, border_col));
+
+                        ui.allocate_ui_at_rect(rect.shrink(10.0), |card_ui| {
+                            card_ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(th_p.description)
-                                        .color(th_p.text_secondary)
-                                        .size(11.0),
+                                    RichText::new(th_p.name)
+                                        .color(if is_active {
+                                            th_p.accent_gold
+                                        } else {
+                                            th_p.text_primary
+                                        })
+                                        .strong(),
                                 );
-                                ui.add_space(6.0);
-                                // Swatches
-                                ui.horizontal(|ui| {
-                                    for col in [
-                                        th_p.bg_root,
-                                        th_p.bg_panel,
-                                        th_p.border_active,
-                                        th_p.accent_primary,
-                                    ] {
-                                        let (rect, _) =
-                                            ui.allocate_exact_size(Vec2::new(22.0, 14.0), Sense::hover());
-                                        ui.painter().rect_filled(rect, 2.0, col);
-                                        ui.painter().rect_stroke(
-                                            rect,
-                                            2.0,
-                                            Stroke::new(1.0, th_p.border_color),
+                                if is_active {
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.label(
+                                            RichText::new("ACTIVE")
+                                                .color(th_p.accent_green)
+                                                .strong()
+                                                .size(10.0),
                                         );
-                                    }
-                                });
+                                    });
+                                }
+                            });
+                            card_ui.label(
+                                RichText::new(th_p.description)
+                                    .color(th_p.text_secondary)
+                                    .size(11.0),
+                            );
+                            card_ui.add_space(4.0);
+                            card_ui.horizontal(|card_ui| {
+                                for col in [
+                                    th_p.bg_root,
+                                    th_p.bg_panel,
+                                    th_p.border_active,
+                                    th_p.accent_primary,
+                                ] {
+                                    let (swatch_rect, _) =
+                                        card_ui.allocate_exact_size(Vec2::new(22.0, 14.0), Sense::hover());
+                                    card_ui.painter().rect_filled(swatch_rect, 2.0, col);
+                                    card_ui.painter().rect_stroke(
+                                        swatch_rect,
+                                        2.0,
+                                        Stroke::new(1.0, th_p.border_color),
+                                    );
+                                }
                             });
                         });
 
-                    if ui
-                        .interact(
-                            resp.response.rect,
-                            Id::new(format!("theme_card_{:?}", th)),
-                            Sense::click(),
-                        )
-                        .clicked()
-                    {
-                        self.current_theme = th;
-                        self.theme_dirty = true;
-                        *ACTIVE_PALETTE.write().unwrap() = th.palette();
-                        ui.ctx().request_repaint();
+                        if resp.clicked() {
+                            self.current_theme = th;
+                            self.theme_dirty = true;
+                            *ACTIVE_PALETTE.write().unwrap() = th.palette();
+                            ui.ctx().request_repaint();
+                        }
                     }
-                }
-            });
+                });
+                ui.add_space(8.0);
+            }
 
             ui.add_space(14.0);
             ui.separator();
@@ -6426,8 +6542,9 @@ impl KupoApp {
                                 .map(|p| p.display().to_string())
                                 .unwrap_or_else(|| "Not Detected (click Browse to set)".to_string());
                             let mut text_buf = game_dir_str;
+                            let input_w = (ui.available_width() - 290.0).max(160.0);
                             ui.add_sized(
-                                [ui.available_width() - 250.0, 24.0],
+                                [input_w, 24.0],
                                 egui::TextEdit::singleline(&mut text_buf).interactive(false),
                             );
                             if ui.button("Browse Game Folder...").clicked() {
@@ -6461,8 +6578,9 @@ impl KupoApp {
                                 .map(|p| p.display().to_string())
                                 .unwrap_or_else(|| "Not Found (click Browse or drag & drop a .dat file)".to_string());
                             let mut text_buf = save_file_str;
+                            let input_w = (ui.available_width() - 290.0).max(160.0);
                             ui.add_sized(
-                                [ui.available_width() - 250.0, 24.0],
+                                [input_w, 24.0],
                                 egui::TextEdit::singleline(&mut text_buf).interactive(false),
                             );
                             if ui.button("Browse Save File...").clicked() {
