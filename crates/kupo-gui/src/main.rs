@@ -71,6 +71,15 @@ pub struct ThemePalette {
     pub accent_primary: Color32,
     pub name: &'static str,
     pub description: &'static str,
+
+    // Theme-coordinated sidebar, card & banner colors
+    pub mem_header_fill: Color32,
+    pub mem_header_stroke: Color32,
+    pub mem_card_fill: Color32,
+    pub mem_card_stroke: Color32,
+    pub van_header_fill: Color32,
+    pub van_header_stroke: Color32,
+    pub van_card_stroke: Color32,
 }
 
 impl AppTheme {
@@ -95,6 +104,13 @@ impl AppTheme {
                 accent_primary: Color32::from_rgb(88, 154, 236),
                 name: "Default Slate",
                 description: "Balanced dark slate with utility gray surfaces and subtle blue accents",
+                mem_header_fill: Color32::from_rgb(24, 42, 68),
+                mem_header_stroke: Color32::from_rgb(88, 154, 236),
+                mem_card_fill: Color32::from_rgb(26, 36, 52),
+                mem_card_stroke: Color32::from_rgb(56, 108, 176),
+                van_header_fill: Color32::from_rgb(48, 38, 22),
+                van_header_stroke: Color32::from_rgb(218, 182, 96),
+                van_card_stroke: Color32::from_rgb(96, 82, 48),
             },
             AppTheme::DarkerUiBlue => ThemePalette {
                 bg_root: Color32::from_rgb(10, 13, 20),
@@ -115,6 +131,13 @@ impl AppTheme {
                 accent_primary: Color32::from_rgb(70, 145, 255),
                 name: "DarkerUI Blue",
                 description: "Deep midnight navy background with vibrant electric blue highlights",
+                mem_header_fill: Color32::from_rgb(18, 32, 54),
+                mem_header_stroke: Color32::from_rgb(70, 145, 255),
+                mem_card_fill: Color32::from_rgb(16, 26, 44),
+                mem_card_stroke: Color32::from_rgb(46, 92, 165),
+                van_header_fill: Color32::from_rgb(36, 30, 18),
+                van_header_stroke: Color32::from_rgb(220, 190, 100),
+                van_card_stroke: Color32::from_rgb(88, 74, 42),
             },
             AppTheme::Obsidian => ThemePalette {
                 bg_root: Color32::from_rgb(10, 10, 12),
@@ -135,6 +158,13 @@ impl AppTheme {
                 accent_primary: Color32::from_rgb(195, 205, 220),
                 name: "Obsidian",
                 description: "Pure pitch black and charcoal noir with icy silver & platinum trim",
+                mem_header_fill: Color32::from_rgb(24, 28, 36),
+                mem_header_stroke: Color32::from_rgb(140, 175, 225),
+                mem_card_fill: Color32::from_rgb(18, 20, 26),
+                mem_card_stroke: Color32::from_rgb(64, 76, 96),
+                van_header_fill: Color32::from_rgb(32, 28, 22),
+                van_header_stroke: Color32::from_rgb(225, 200, 120),
+                van_card_stroke: Color32::from_rgb(82, 72, 54),
             },
             AppTheme::Crimson => ThemePalette {
                 bg_root: Color32::from_rgb(18, 11, 14),
@@ -155,6 +185,13 @@ impl AppTheme {
                 accent_primary: Color32::from_rgb(230, 60, 80),
                 name: "Crimson",
                 description: "Dark burgundy and black rose palette illuminated by ruby crimson",
+                mem_header_fill: Color32::from_rgb(48, 18, 26),
+                mem_header_stroke: Color32::from_rgb(230, 60, 80),
+                mem_card_fill: Color32::from_rgb(35, 16, 22),
+                mem_card_stroke: Color32::from_rgb(115, 35, 48),
+                van_header_fill: Color32::from_rgb(42, 26, 18),
+                van_header_stroke: Color32::from_rgb(230, 185, 95),
+                van_card_stroke: Color32::from_rgb(95, 60, 38),
             },
             AppTheme::DarkOrange => ThemePalette {
                 bg_root: Color32::from_rgb(18, 14, 11),
@@ -175,6 +212,13 @@ impl AppTheme {
                 accent_primary: Color32::from_rgb(245, 135, 35),
                 name: "Dark Orange",
                 description: "Dark ember graphite with warm glowing amber & fiery orange accents",
+                mem_header_fill: Color32::from_rgb(44, 24, 16),
+                mem_header_stroke: Color32::from_rgb(245, 135, 35),
+                mem_card_fill: Color32::from_rgb(32, 20, 14),
+                mem_card_stroke: Color32::from_rgb(125, 65, 25),
+                van_header_fill: Color32::from_rgb(46, 34, 18),
+                van_header_stroke: Color32::from_rgb(235, 195, 80),
+                van_card_stroke: Color32::from_rgb(105, 76, 36),
             },
             AppTheme::DarkMagenta => ThemePalette {
                 bg_root: Color32::from_rgb(17, 11, 21),
@@ -195,6 +239,13 @@ impl AppTheme {
                 accent_primary: Color32::from_rgb(215, 75, 235),
                 name: "Dark Magenta",
                 description: "Midnight plum & violet shadows glowing with vibrant neon magenta",
+                mem_header_fill: Color32::from_rgb(42, 18, 48),
+                mem_header_stroke: Color32::from_rgb(215, 75, 235),
+                mem_card_fill: Color32::from_rgb(30, 16, 36),
+                mem_card_stroke: Color32::from_rgb(115, 40, 130),
+                van_header_fill: Color32::from_rgb(44, 24, 32),
+                van_header_stroke: Color32::from_rgb(230, 190, 100),
+                van_card_stroke: Color32::from_rgb(92, 54, 66),
             },
         }
     }
@@ -206,23 +257,6 @@ static ACTIVE_PALETTE: std::sync::RwLock<ThemePalette> =
 pub fn active_theme() -> ThemePalette {
     *ACTIVE_PALETTE.read().unwrap()
 }
-
-// Fallback constants pointing to active theme
-const BG_ROOT: Color32 = Color32::from_rgb(20, 22, 26);
-const BG_PANEL: Color32 = Color32::from_rgb(26, 29, 34);
-const BG_SURFACE: Color32 = Color32::from_rgb(31, 35, 42);
-const BG_INPUT: Color32 = Color32::from_rgb(16, 18, 22);
-const BG_ROW_ALT: Color32 = Color32::from_rgb(29, 33, 40);
-const BG_SELECTED: Color32 = Color32::from_rgb(44, 68, 104);
-const BORDER_COLOR: Color32 = Color32::from_rgb(52, 58, 68);
-const BORDER_ACTIVE: Color32 = Color32::from_rgb(96, 148, 218);
-const TEXT_PRIMARY: Color32 = Color32::from_rgb(230, 233, 238);
-const TEXT_SECONDARY: Color32 = Color32::from_rgb(156, 164, 178);
-const ACCENT_BLUE: Color32 = Color32::from_rgb(88, 154, 236);
-const ACCENT_GOLD: Color32 = Color32::from_rgb(218, 182, 96);
-const ACCENT_GREEN: Color32 = Color32::from_rgb(92, 198, 128);
-const ACCENT_ORANGE: Color32 = Color32::from_rgb(230, 150, 60);
-const ACCENT_CYAN: Color32 = Color32::from_rgb(80, 210, 220);
 
 const SCENARIO_PRESETS: &[(u16, &str)] = &[
     (0, "00000 — Alexandria: Prima Vista Opening / Play Rehearsal"),
@@ -983,25 +1017,26 @@ fn draw_sprite_portrait(
     sprite: &str,
     size: Vec2,
 ) {
+    let p = active_theme();
     if let Some(tex) = portrait_textures.get(sprite) {
         Frame::none()
-            .fill(BG_INPUT)
-            .stroke(Stroke::new(1.0, BORDER_COLOR))
+            .fill(p.bg_input)
+            .stroke(Stroke::new(1.0, p.border_color))
             .rounding(2.0)
             .show(ui, |ui| {
                 ui.add(egui::Image::new(tex).fit_to_exact_size(size));
             });
     } else {
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        ui.painter().rect_filled(rect, 2.0, BG_INPUT);
+        ui.painter().rect_filled(rect, 2.0, p.bg_input);
         ui.painter()
-            .rect_stroke(rect, 2.0, Stroke::new(1.0, BORDER_COLOR));
+            .rect_stroke(rect, 2.0, Stroke::new(1.0, p.border_color));
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
             sprite,
             FontId::proportional(10.0),
-            TEXT_SECONDARY,
+            p.text_secondary,
         );
     }
 }
@@ -1051,6 +1086,7 @@ fn draw_searchable_item_selector(
     allow_none: bool,
     width: f32,
 ) {
+    let p = active_theme();
     let popup_id = ui.make_persistent_id(id_salt);
     let sel_text = mod_env.item_name(*current_id);
 
@@ -1059,7 +1095,7 @@ fn draw_searchable_item_selector(
         egui::Button::new(
             RichText::new(format!("{}  v", sel_text))
                 .size(12.0)
-                .color(TEXT_PRIMARY),
+                .color(p.text_primary),
         ),
     );
 
@@ -1083,7 +1119,7 @@ fn draw_searchable_item_selector(
 
             let prev_query = search_buf.clone();
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Filter:").size(11.5).color(ACCENT_GOLD));
+                ui.label(RichText::new("Filter:").size(11.5).color(p.accent_gold));
                 let filter_resp = ui.add(
                     egui::TextEdit::singleline(search_buf)
                         .desired_width(ui.available_width() - 38.0),
@@ -1108,7 +1144,7 @@ fn draw_searchable_item_selector(
                         ignore_restrictions,
                         RichText::new("Ignore character/slot restrictions")
                             .size(10.5)
-                            .color(TEXT_SECONDARY),
+                            .color(p.text_secondary),
                     );
                     if *ignore_restrictions != prev_ignore {
                         *highlight_idx = 0;
@@ -1206,7 +1242,7 @@ fn draw_searchable_item_selector(
                         ui.label(
                             RichText::new("No matching equippable items.")
                                 .size(11.5)
-                                .color(TEXT_SECONDARY),
+                                .color(p.text_secondary),
                         );
                     } else {
                         for (idx, (id, lbl)) in candidates.iter().enumerate() {
@@ -1217,9 +1253,9 @@ fn draw_searchable_item_selector(
                                     .color(Color32::WHITE)
                                     .strong()
                             } else if is_current {
-                                RichText::new(lbl).color(ACCENT_GOLD).strong()
+                                RichText::new(lbl).color(p.accent_gold).strong()
                             } else {
-                                RichText::new(lbl).color(TEXT_PRIMARY)
+                                RichText::new(lbl).color(p.text_primary)
                             };
                             let resp = ui.selectable_label(is_highlighted || is_current, text);
                             if is_highlighted && nav_moved {
@@ -1239,7 +1275,7 @@ fn draw_searchable_item_selector(
                 ui.label(
                     RichText::new(format!("{} items  |  Up/Down Navigate  |  Enter Select  |  Esc Close", candidates.len()))
                         .size(10.0)
-                        .color(TEXT_SECONDARY),
+                        .color(p.text_secondary),
                 );
             });
 
@@ -1256,6 +1292,22 @@ fn draw_searchable_item_selector(
 impl eframe::App for KupoApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.configure_theme(ctx);
+        let p = self.current_theme.palette();
+        #[allow(non_snake_case)] let BG_ROOT = p.bg_root;
+        #[allow(non_snake_case)] let BG_PANEL = p.bg_panel;
+        #[allow(non_snake_case)] let BG_SURFACE = p.bg_surface;
+        #[allow(non_snake_case)] let BG_INPUT = p.bg_input;
+        #[allow(non_snake_case)] let _BG_ROW_ALT = p.bg_row_alt;
+        #[allow(non_snake_case)] let BG_SELECTED = p.bg_selected;
+        #[allow(non_snake_case)] let BORDER_COLOR = p.border_color;
+        #[allow(non_snake_case)] let BORDER_ACTIVE = p.border_active;
+        #[allow(non_snake_case)] let TEXT_PRIMARY = p.text_primary;
+        #[allow(non_snake_case)] let TEXT_SECONDARY = p.text_secondary;
+        #[allow(non_snake_case)] let ACCENT_BLUE = p.accent_blue;
+        #[allow(non_snake_case)] let ACCENT_GOLD = p.accent_gold;
+        #[allow(non_snake_case)] let ACCENT_GREEN = p.accent_green;
+        #[allow(non_snake_case)] let _ACCENT_ORANGE = p.accent_orange;
+        #[allow(non_snake_case)] let _ACCENT_CYAN = p.accent_cyan;
         self.ensure_portraits_loaded(ctx);
         self.ensure_mod_previews_loaded(ctx);
 
@@ -1695,8 +1747,8 @@ impl eframe::App for KupoApp {
                             if let Some(ref ed) = self.editor {
                                 if ed.has_memoria_ext {
                                     Frame::none()
-                                        .fill(Color32::from_rgb(24, 42, 68))
-                                        .stroke(Stroke::new(1.0_f32, ACCENT_BLUE))
+                                        .fill(p.mem_header_fill)
+                                        .stroke(Stroke::new(1.0_f32, p.mem_header_stroke))
                                         .rounding(2.0)
                                         .inner_margin(Margin::symmetric(8.0, 3.0))
                                         .show(ui, |ui| {
@@ -1705,14 +1757,14 @@ impl eframe::App for KupoApp {
                                                     "MEMORIA EXTENDED SAVE (Vanilla + Companion File)",
                                                 )
                                                 .size(11.0)
-                                                .color(ACCENT_BLUE)
+                                                .color(p.mem_header_stroke)
                                                 .strong(),
                                             );
                                         });
                                 } else {
                                     Frame::none()
-                                        .fill(Color32::from_rgb(48, 38, 22))
-                                        .stroke(Stroke::new(1.0_f32, ACCENT_GOLD))
+                                        .fill(p.van_header_fill)
+                                        .stroke(Stroke::new(1.0_f32, p.van_header_stroke))
                                         .rounding(2.0)
                                         .inner_margin(Margin::symmetric(8.0, 3.0))
                                         .show(ui, |ui| {
@@ -1721,7 +1773,7 @@ impl eframe::App for KupoApp {
                                                     "NORMAL VANILLA SAVE (18KB Base Block Only)",
                                                 )
                                                 .size(11.0)
-                                                .color(ACCENT_GOLD)
+                                                .color(p.van_header_stroke)
                                                 .strong(),
                                             );
                                         });
@@ -1934,7 +1986,7 @@ impl eframe::App for KupoApp {
                                     .fill(if is_auto_sel {
                                         BG_SELECTED
                                     } else if auto_mem {
-                                        Color32::from_rgb(26, 36, 52)
+                                        p.mem_card_fill
                                     } else {
                                         BG_SURFACE
                                     })
@@ -1943,7 +1995,7 @@ impl eframe::App for KupoApp {
                                         if is_auto_sel {
                                             BORDER_ACTIVE
                                         } else if auto_mem {
-                                            Color32::from_rgb(56, 108, 176)
+                                            p.mem_card_stroke
                                         } else {
                                             BORDER_COLOR
                                         },
@@ -2028,8 +2080,8 @@ impl eframe::App for KupoApp {
                             // SECTION A: MEMORIA EXTENDED SAVES
                             if self.save_type_filter != SaveTypeFilter::VanillaOnly {
                                 Frame::none()
-                                    .fill(Color32::from_rgb(24, 42, 68))
-                                    .stroke(Stroke::new(1.0, ACCENT_BLUE))
+                                    .fill(p.mem_header_fill)
+                                    .stroke(Stroke::new(1.0, p.mem_header_stroke))
                                     .rounding(2.0)
                                     .inner_margin(Margin::symmetric(6.0, 4.0))
                                     .show(ui, |ui| {
@@ -2040,7 +2092,7 @@ impl eframe::App for KupoApp {
                                                     memoria_files.len()
                                                 ))
                                                 .size(11.0)
-                                                .color(ACCENT_BLUE)
+                                                .color(p.mem_header_stroke)
                                                 .strong(),
                                             );
                                         });
@@ -2061,14 +2113,14 @@ impl eframe::App for KupoApp {
                                             .fill(if is_selected {
                                                 BG_SELECTED
                                             } else {
-                                                Color32::from_rgb(26, 36, 52)
+                                                p.mem_card_fill
                                             })
                                             .stroke(Stroke::new(
                                                 1.0,
                                                 if is_selected {
                                                     BORDER_ACTIVE
                                                 } else {
-                                                    Color32::from_rgb(56, 108, 176)
+                                                    p.mem_card_stroke
                                                 },
                                             ))
                                             .rounding(2.0)
@@ -2167,8 +2219,8 @@ impl eframe::App for KupoApp {
                             // SECTION B: NORMAL / VANILLA SAVES
                             if self.save_type_filter != SaveTypeFilter::MemoriaOnly {
                                 Frame::none()
-                                    .fill(Color32::from_rgb(48, 38, 22))
-                                    .stroke(Stroke::new(1.0, ACCENT_GOLD))
+                                    .fill(p.van_header_fill)
+                                    .stroke(Stroke::new(1.0, p.van_header_stroke))
                                     .rounding(2.0)
                                     .inner_margin(Margin::symmetric(6.0, 4.0))
                                     .show(ui, |ui| {
@@ -2179,7 +2231,7 @@ impl eframe::App for KupoApp {
                                                     vanilla_files.len()
                                                 ))
                                                 .size(11.0)
-                                                .color(ACCENT_GOLD)
+                                                .color(p.van_header_stroke)
                                                 .strong(),
                                             );
                                         });
@@ -2207,7 +2259,7 @@ impl eframe::App for KupoApp {
                                                 if is_selected {
                                                     BORDER_ACTIVE
                                                 } else {
-                                                    Color32::from_rgb(96, 82, 48)
+                                                    p.van_card_stroke
                                                 },
                                             ))
                                             .rounding(2.0)
@@ -2412,15 +2464,15 @@ impl eframe::App for KupoApp {
                     // SECTION 1: ACTIVE PARTY (4 SLOTS)
                     // =========================================================
                     Frame::none()
-                        .fill(Color32::from_rgb(24, 42, 68))
-                        .stroke(Stroke::new(1.0, ACCENT_BLUE))
+                        .fill(p.mem_header_fill)
+                        .stroke(Stroke::new(1.0, p.mem_header_stroke))
                         .rounding(2.0)
                         .inner_margin(Margin::symmetric(6.0, 4.0))
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new("ACTIVE PARTY (4 SLOTS)")
                                     .size(11.5)
-                                    .color(ACCENT_BLUE)
+                                    .color(p.mem_header_stroke)
                                     .strong(),
                             );
                         });
@@ -2440,14 +2492,14 @@ impl eframe::App for KupoApp {
                             .fill(if is_selected {
                                 BG_SELECTED
                             } else {
-                                Color32::from_rgb(28, 36, 48)
+                                p.mem_card_fill
                             })
                             .stroke(Stroke::new(
                                 1.0,
                                 if is_selected {
                                     BORDER_ACTIVE
                                 } else {
-                                    Color32::from_rgb(62, 96, 148)
+                                    p.mem_card_stroke
                                 },
                             ))
                             .rounding(2.0)
@@ -2564,7 +2616,7 @@ impl eframe::App for KupoApp {
                         .collect();
 
                     Frame::none()
-                        .fill(Color32::from_rgb(38, 42, 50))
+                        .fill(p.van_header_fill)
                         .stroke(Stroke::new(1.0, BORDER_COLOR))
                         .rounding(2.0)
                         .inner_margin(Margin::symmetric(6.0, 4.0))
@@ -2690,8 +2742,8 @@ impl eframe::App for KupoApp {
                 )
                 .show(ctx, |ui| {
                     Frame::none()
-                        .fill(Color32::from_rgb(24, 42, 68))
-                        .stroke(Stroke::new(1.0_f32, ACCENT_BLUE))
+                        .fill(p.mem_header_fill)
+                        .stroke(Stroke::new(1.0_f32, p.mem_header_stroke))
                         .rounding(2.0)
                         .inner_margin(Margin::symmetric(8.0, 5.0))
                         .show(ui, |ui| {
@@ -2702,7 +2754,7 @@ impl eframe::App for KupoApp {
                                     self.mod_env.active_mod_folders.len()
                                 ))
                                 .size(11.5)
-                                .color(ACCENT_BLUE)
+                                .color(p.mem_header_stroke)
                                 .strong(),
                             );
                         });
@@ -2748,7 +2800,7 @@ impl eframe::App for KupoApp {
                                     .fill(if is_sel {
                                         BG_SELECTED
                                     } else if has_data {
-                                        Color32::from_rgb(28, 36, 48)
+                                        p.mem_card_fill
                                     } else {
                                         BG_SURFACE
                                     })
@@ -2757,7 +2809,7 @@ impl eframe::App for KupoApp {
                                         if is_sel {
                                             BORDER_ACTIVE
                                         } else if has_data {
-                                            Color32::from_rgb(62, 102, 158)
+                                            p.mem_card_stroke
                                         } else {
                                             BORDER_COLOR
                                         },
@@ -2922,6 +2974,22 @@ impl eframe::App for KupoApp {
 // ---------------------------------------------------------------------------
 impl KupoApp {
     fn ui_tab_characters(&mut self, ui: &mut egui::Ui) {
+        let p = self.current_theme.palette();
+        #[allow(non_snake_case)] let _BG_ROOT = p.bg_root;
+        #[allow(non_snake_case)] let _BG_PANEL = p.bg_panel;
+        #[allow(non_snake_case)] let BG_SURFACE = p.bg_surface;
+        #[allow(non_snake_case)] let _BG_INPUT = p.bg_input;
+        #[allow(non_snake_case)] let _BG_ROW_ALT = p.bg_row_alt;
+        #[allow(non_snake_case)] let _BG_SELECTED = p.bg_selected;
+        #[allow(non_snake_case)] let BORDER_COLOR = p.border_color;
+        #[allow(non_snake_case)] let _BORDER_ACTIVE = p.border_active;
+        #[allow(non_snake_case)] let TEXT_PRIMARY = p.text_primary;
+        #[allow(non_snake_case)] let TEXT_SECONDARY = p.text_secondary;
+        #[allow(non_snake_case)] let ACCENT_BLUE = p.accent_blue;
+        #[allow(non_snake_case)] let ACCENT_GOLD = p.accent_gold;
+        #[allow(non_snake_case)] let ACCENT_GREEN = p.accent_green;
+        #[allow(non_snake_case)] let ACCENT_ORANGE = p.accent_orange;
+        #[allow(non_snake_case)] let ACCENT_CYAN = p.accent_cyan;
         let Some(ref mut ed) = self.editor else {
             return;
         };
@@ -3904,6 +3972,22 @@ impl KupoApp {
     }
 
     fn ui_tab_inventory(&mut self, ui: &mut egui::Ui) {
+        let p = self.current_theme.palette();
+        #[allow(non_snake_case)] let _BG_ROOT = p.bg_root;
+        #[allow(non_snake_case)] let _BG_PANEL = p.bg_panel;
+        #[allow(non_snake_case)] let _BG_SURFACE = p.bg_surface;
+        #[allow(non_snake_case)] let _BG_INPUT = p.bg_input;
+        #[allow(non_snake_case)] let _BG_ROW_ALT = p.bg_row_alt;
+        #[allow(non_snake_case)] let _BG_SELECTED = p.bg_selected;
+        #[allow(non_snake_case)] let _BORDER_COLOR = p.border_color;
+        #[allow(non_snake_case)] let _BORDER_ACTIVE = p.border_active;
+        #[allow(non_snake_case)] let TEXT_PRIMARY = p.text_primary;
+        #[allow(non_snake_case)] let TEXT_SECONDARY = p.text_secondary;
+        #[allow(non_snake_case)] let ACCENT_BLUE = p.accent_blue;
+        #[allow(non_snake_case)] let ACCENT_GOLD = p.accent_gold;
+        #[allow(non_snake_case)] let ACCENT_GREEN = p.accent_green;
+        #[allow(non_snake_case)] let ACCENT_ORANGE = p.accent_orange;
+        #[allow(non_snake_case)] let ACCENT_CYAN = p.accent_cyan;
         let Some(ref mut ed) = self.editor else {
             return;
         };
@@ -4097,6 +4181,22 @@ impl KupoApp {
     }
 
     fn ui_tab_key_items(&mut self, ui: &mut egui::Ui) {
+        let p = self.current_theme.palette();
+        #[allow(non_snake_case)] let _BG_ROOT = p.bg_root;
+        #[allow(non_snake_case)] let _BG_PANEL = p.bg_panel;
+        #[allow(non_snake_case)] let _BG_SURFACE = p.bg_surface;
+        #[allow(non_snake_case)] let _BG_INPUT = p.bg_input;
+        #[allow(non_snake_case)] let _BG_ROW_ALT = p.bg_row_alt;
+        #[allow(non_snake_case)] let _BG_SELECTED = p.bg_selected;
+        #[allow(non_snake_case)] let _BORDER_COLOR = p.border_color;
+        #[allow(non_snake_case)] let _BORDER_ACTIVE = p.border_active;
+        #[allow(non_snake_case)] let TEXT_PRIMARY = p.text_primary;
+        #[allow(non_snake_case)] let TEXT_SECONDARY = p.text_secondary;
+        #[allow(non_snake_case)] let ACCENT_BLUE = p.accent_blue;
+        #[allow(non_snake_case)] let ACCENT_GOLD = p.accent_gold;
+        #[allow(non_snake_case)] let ACCENT_GREEN = p.accent_green;
+        #[allow(non_snake_case)] let _ACCENT_ORANGE = p.accent_orange;
+        #[allow(non_snake_case)] let _ACCENT_CYAN = p.accent_cyan;
         let Some(ref mut ed) = self.editor else {
             return;
         };
@@ -4285,6 +4385,22 @@ impl KupoApp {
     }
 
     fn ui_tab_tetra_master(&mut self, ui: &mut egui::Ui) {
+        let p = self.current_theme.palette();
+        #[allow(non_snake_case)] let _BG_ROOT = p.bg_root;
+        #[allow(non_snake_case)] let _BG_PANEL = p.bg_panel;
+        #[allow(non_snake_case)] let BG_SURFACE = p.bg_surface;
+        #[allow(non_snake_case)] let _BG_INPUT = p.bg_input;
+        #[allow(non_snake_case)] let _BG_ROW_ALT = p.bg_row_alt;
+        #[allow(non_snake_case)] let BG_SELECTED = p.bg_selected;
+        #[allow(non_snake_case)] let BORDER_COLOR = p.border_color;
+        #[allow(non_snake_case)] let BORDER_ACTIVE = p.border_active;
+        #[allow(non_snake_case)] let TEXT_PRIMARY = p.text_primary;
+        #[allow(non_snake_case)] let TEXT_SECONDARY = p.text_secondary;
+        #[allow(non_snake_case)] let ACCENT_BLUE = p.accent_blue;
+        #[allow(non_snake_case)] let ACCENT_GOLD = p.accent_gold;
+        #[allow(non_snake_case)] let ACCENT_GREEN = p.accent_green;
+        #[allow(non_snake_case)] let ACCENT_ORANGE = p.accent_orange;
+        #[allow(non_snake_case)] let ACCENT_CYAN = p.accent_cyan;
         let Some(ref mut ed) = self.editor else {
             return;
         };
@@ -5210,6 +5326,22 @@ impl KupoApp {
     }
 
     fn ui_tab_world_state(&mut self, ui: &mut egui::Ui) {
+        let p = self.current_theme.palette();
+        #[allow(non_snake_case)] let _BG_ROOT = p.bg_root;
+        #[allow(non_snake_case)] let _BG_PANEL = p.bg_panel;
+        #[allow(non_snake_case)] let _BG_SURFACE = p.bg_surface;
+        #[allow(non_snake_case)] let _BG_INPUT = p.bg_input;
+        #[allow(non_snake_case)] let _BG_ROW_ALT = p.bg_row_alt;
+        #[allow(non_snake_case)] let _BG_SELECTED = p.bg_selected;
+        #[allow(non_snake_case)] let _BORDER_COLOR = p.border_color;
+        #[allow(non_snake_case)] let _BORDER_ACTIVE = p.border_active;
+        #[allow(non_snake_case)] let TEXT_PRIMARY = p.text_primary;
+        #[allow(non_snake_case)] let TEXT_SECONDARY = p.text_secondary;
+        #[allow(non_snake_case)] let _ACCENT_BLUE = p.accent_blue;
+        #[allow(non_snake_case)] let ACCENT_GOLD = p.accent_gold;
+        #[allow(non_snake_case)] let _ACCENT_GREEN = p.accent_green;
+        #[allow(non_snake_case)] let _ACCENT_ORANGE = p.accent_orange;
+        #[allow(non_snake_case)] let _ACCENT_CYAN = p.accent_cyan;
         let Some(ref mut ed) = self.editor else {
             return;
         };
@@ -5285,6 +5417,22 @@ impl KupoApp {
     }
 
     fn ui_tab_story_progression(&mut self, ui: &mut egui::Ui) {
+        let p = self.current_theme.palette();
+        #[allow(non_snake_case)] let _BG_ROOT = p.bg_root;
+        #[allow(non_snake_case)] let _BG_PANEL = p.bg_panel;
+        #[allow(non_snake_case)] let _BG_SURFACE = p.bg_surface;
+        #[allow(non_snake_case)] let _BG_INPUT = p.bg_input;
+        #[allow(non_snake_case)] let _BG_ROW_ALT = p.bg_row_alt;
+        #[allow(non_snake_case)] let _BG_SELECTED = p.bg_selected;
+        #[allow(non_snake_case)] let _BORDER_COLOR = p.border_color;
+        #[allow(non_snake_case)] let _BORDER_ACTIVE = p.border_active;
+        #[allow(non_snake_case)] let TEXT_PRIMARY = p.text_primary;
+        #[allow(non_snake_case)] let TEXT_SECONDARY = p.text_secondary;
+        #[allow(non_snake_case)] let ACCENT_BLUE = p.accent_blue;
+        #[allow(non_snake_case)] let ACCENT_GOLD = p.accent_gold;
+        #[allow(non_snake_case)] let ACCENT_GREEN = p.accent_green;
+        #[allow(non_snake_case)] let _ACCENT_ORANGE = p.accent_orange;
+        #[allow(non_snake_case)] let _ACCENT_CYAN = p.accent_cyan;
         let Some(ref mut ed) = self.editor else {
             return;
         };
@@ -5597,6 +5745,22 @@ impl KupoApp {
     }
 
     fn ui_tab_active_mods(&mut self, ui: &mut egui::Ui) {
+        let p = self.current_theme.palette();
+        #[allow(non_snake_case)] let _BG_ROOT = p.bg_root;
+        #[allow(non_snake_case)] let _BG_PANEL = p.bg_panel;
+        #[allow(non_snake_case)] let _BG_SURFACE = p.bg_surface;
+        #[allow(non_snake_case)] let BG_INPUT = p.bg_input;
+        #[allow(non_snake_case)] let _BG_ROW_ALT = p.bg_row_alt;
+        #[allow(non_snake_case)] let _BG_SELECTED = p.bg_selected;
+        #[allow(non_snake_case)] let BORDER_COLOR = p.border_color;
+        #[allow(non_snake_case)] let _BORDER_ACTIVE = p.border_active;
+        #[allow(non_snake_case)] let TEXT_PRIMARY = p.text_primary;
+        #[allow(non_snake_case)] let TEXT_SECONDARY = p.text_secondary;
+        #[allow(non_snake_case)] let ACCENT_BLUE = p.accent_blue;
+        #[allow(non_snake_case)] let ACCENT_GOLD = p.accent_gold;
+        #[allow(non_snake_case)] let ACCENT_GREEN = p.accent_green;
+        #[allow(non_snake_case)] let _ACCENT_ORANGE = p.accent_orange;
+        #[allow(non_snake_case)] let _ACCENT_CYAN = p.accent_cyan;
         if self.mod_env.mod_packages.is_empty() {
             section_frame().show(ui, |ui| {
                 ui.label(
@@ -5697,28 +5861,28 @@ impl KupoApp {
                                 .strong(),
                         );
                         Frame::none()
-                            .fill(Color32::from_rgb(24, 42, 68))
-                            .stroke(Stroke::new(1.0_f32, ACCENT_BLUE))
+                            .fill(p.mem_header_fill)
+                            .stroke(Stroke::new(1.0_f32, p.mem_header_stroke))
                             .rounding(2.0)
                             .inner_margin(Margin::symmetric(6.0, 2.0))
                             .show(ui, |ui| {
                                 ui.label(
                                     RichText::new(format!("v{}", pkg.version))
                                         .size(11.0)
-                                        .color(ACCENT_BLUE)
+                                        .color(p.mem_header_stroke)
                                         .strong(),
                                 );
                             });
                         Frame::none()
-                            .fill(Color32::from_rgb(48, 38, 22))
-                            .stroke(Stroke::new(1.0_f32, ACCENT_GOLD))
+                            .fill(p.van_header_fill)
+                            .stroke(Stroke::new(1.0_f32, p.van_header_stroke))
                             .rounding(2.0)
                             .inner_margin(Margin::symmetric(6.0, 2.0))
                             .show(ui, |ui| {
                                 ui.label(
                                     RichText::new(&pkg.category)
                                         .size(11.0)
-                                        .color(ACCENT_GOLD)
+                                        .color(p.van_header_stroke)
                                         .strong(),
                                 );
                             });
@@ -6182,6 +6346,8 @@ impl KupoApp {
                     {
                         self.current_theme = th;
                         self.theme_dirty = true;
+                        *ACTIVE_PALETTE.write().unwrap() = th.palette();
+                        ui.ctx().request_repaint();
                     }
                 }
             });
