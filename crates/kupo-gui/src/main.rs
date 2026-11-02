@@ -1313,25 +1313,6 @@ impl eframe::App for KupoApp {
                             self.save_current_slot();
                         }
 
-                        ui.separator();
-                        ui.label(RichText::new("Quick Actions:").color(TEXT_SECONDARY));
-                        if ui.button("Heal Party").clicked() {
-                            if let Some(ref mut ed) = self.editor {
-                                for ch in &mut ed.characters {
-                                    ch.cur_hp = ch.max_hp;
-                                    ch.cur_mp = ch.max_mp;
-                                    ch.status = 0;
-                                }
-                                self.status_message = "Healed all characters.".into();
-                            }
-                        }
-                        if ui.button("Max Gil").clicked() {
-                            if let Some(ref mut ed) = self.editor {
-                                ed.gil = 9_999_999;
-                                self.status_message = "Set Gil to 9,999,999.".into();
-                            }
-                        }
-
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if let Some(ref ed) = self.editor {
                                 if ed.has_memoria_ext {
@@ -2610,7 +2591,7 @@ impl KupoApp {
 
         ui.add_space(6.0);
 
-        // Sub-navigation
+        // Sub-navigation & Quick Actions
         ui.horizontal(|ui| {
             ui.selectable_value(
                 &mut self.char_sub_tab,
@@ -2632,6 +2613,29 @@ impl KupoApp {
                 CharSubTab::StatusFlags,
                 RichText::new("Status Flags").strong(),
             );
+
+            ui.separator();
+            ui.label(RichText::new("Quick Actions:").color(TEXT_SECONDARY));
+            if ui
+                .button("Heal Party")
+                .on_hover_text("Restore full HP & MP and clear negative statuses for all characters")
+                .clicked()
+            {
+                for c in &mut ed.characters {
+                    c.cur_hp = c.max_hp;
+                    c.cur_mp = c.max_mp;
+                    c.status = 0;
+                }
+                self.status_message = "Healed all characters in party.".into();
+            }
+            if ui
+                .button("Max Gil")
+                .on_hover_text("Set Party Gil to 9,999,999")
+                .clicked()
+            {
+                ed.gil = 9_999_999;
+                self.status_message = "Set Gil to 9,999,999.".into();
+            }
         });
         ui.separator();
 
