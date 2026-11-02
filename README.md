@@ -48,6 +48,7 @@
 - **Key Items**:
   - Full 64 vanilla key item tracking plus Memoria extended key items (`rareItemsEx`).
   - Search, "Obtained Only" filter, and mod source attribution.
+  - Separate tracking for `Obtained` state and `Inspected` state (set when the player highlights an item in the in-game Key Items menu).
 
 ### 5. Tetra Master & Triple Triad Engine
 - **Live `Memoria.ini` Configuration**:
@@ -65,7 +66,24 @@
 - Resolves active portrait atlases (`Face Atlas.png` + `Face Atlas.tpsheet`) with Unity UV orientation handling for custom character avatars.
 - Interactive Mod Inspector displaying active priority stacks, sub-mods, and external mod links.
 
-### 7. Automated Diagnostic Backup Snapshots
+### 7. Full Autosave Block Integration
+- First-class support for the engine's autosave checkpoint block (`SavedData_ww_Memoria_Autosave.dat` / vanilla offset `BASE_SAVE_BLOCK_OFFSET` = 153,920).
+- Displays rich live card previews (location, party members, level, Gil, playtime) identical to standard save slots.
+- Safe loading, fallback reconstruction for Memoria-only autosaves, and dedicated saving notifications.
+
+### 8. Customizable Aesthetic Themes, Typography Fonts & UI Scaling
+- **6 Bespoke High-Contrast Themes**:
+  - **Default Slate**: Balanced dark slate with utility gray surfaces and blue accents.
+  - **DarkerUI Blue**: Deep midnight navy background with vibrant electric blue highlights.
+  - **Obsidian**: Pure pitch black and charcoal noir with icy silver & platinum trim.
+  - **Crimson**: Dark burgundy and black rose palette illuminated by ruby crimson.
+  - **Dark Orange**: Dark ember graphite with warm glowing amber & fiery orange accents.
+  - **Dark Magenta**: Midnight plum & violet shadows glowing with vibrant neon magenta.
+- **Typography & Desktop Fonts**:
+  - Switch fonts in real-time between Default, Segoe UI, Calibri, Tahoma, Arial, and Consolas.
+  - Real-time DPI zoom slider from 80% to 150% with one-click reset.
+
+### 9. Automated Diagnostic Backup Snapshots
 - Every time changes are saved (`Ctrl + S`), KupoRecords automatically writes a versioned snapshot to `KupoBackups/` containing copies of both save files and a `snapshot_info.txt` manifest.
 - Built-in snapshot restoration menu in the toolbar for instant, safe rollback.
 
@@ -125,12 +143,24 @@ To link KupoRecords directly into your game installation:
 ## Keyboard Shortcuts
 
 - `Ctrl + S`: Save changes to current slot (creates backup snapshot automatically)
-- `Ctrl + 1..7`: Switch workspace tabs (Characters, Inventory, Key Items, Cards, World State, Story & Progression, Active Mods)
+- `Ctrl + 1..8`: Switch workspace tabs (Characters, Inventory, Key Items, Cards, World State, Story & Progression, Active Mods, Settings & Credits)
 - `Alt + 1..4`: Switch character sub-tabs (Parameters & Equip, Active Abilities, Support Abilities, Status Flags)
 - `Alt + Up / Down`: Select next/previous character or mod
 - `Ctrl + F`: Focus active search/filter box
 - `Ctrl + R` / `F5`: Reload mods & rescan `Memoria.ini`
 - `Esc`: Close open dropdown / item selector
+
+---
+
+## Acknowledgements & Special Credits
+
+KupoRecords is made possible by the dedication and research of the Final Fantasy IX modding community:
+
+- **[gjoerulv](https://forums.qhimm.com/index.php?action=profile;u=3668)** — Author of the foundational PC/Steam Final Fantasy IX Save Format reverse-engineering documentation on the Qhimm community forums:
+  - 🔗 **[Qhimm Forum Research Thread: FFIX PC Save Format (topic=11494.0)](https://forums.qhimm.com/index.php?topic=11494.0)**
+  - Documented AES-256-CBC encryption parameters, PBKDF2 salt derivation, block structures, and container offsets.
+- **Memoria Development Team** — Creators of the [Memoria Final Fantasy IX Engine Mod](https://github.com/Albeoris/Memoria) (Albeoris, Tirlititi, and contributors) for their C# modding runtime, `SimpleJSON` save schema, and community tools.
+- **Square Enix** — Original creators of FINAL FANTASY IX.
 
 ---
 

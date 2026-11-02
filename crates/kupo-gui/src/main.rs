@@ -16,8 +16,198 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 // ---------------------------------------------------------------------------
-// Clean Native Utility Palette (Zero AI Slop / Zero Toy Badges)
+// Customizable Aesthetic Themes & Palettes
 // ---------------------------------------------------------------------------
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppTheme {
+    Default,
+    DarkerUiBlue,
+    Obsidian,
+    Crimson,
+    DarkOrange,
+    DarkMagenta,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppFontFamily {
+    Default,
+    SegoeUi,
+    Calibri,
+    Tahoma,
+    Arial,
+    Consolas,
+}
+
+impl AppFontFamily {
+    pub fn label(&self) -> &'static str {
+        match self {
+            AppFontFamily::Default => "Default (Built-in)",
+            AppFontFamily::SegoeUi => "Segoe UI (Windows Modern UI)",
+            AppFontFamily::Calibri => "Calibri (Clean Sans)",
+            AppFontFamily::Tahoma => "Tahoma (Compact UI)",
+            AppFontFamily::Arial => "Arial (Universal Standard)",
+            AppFontFamily::Consolas => "Consolas (Monospace Code)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ThemePalette {
+    pub bg_root: Color32,
+    pub bg_panel: Color32,
+    pub bg_surface: Color32,
+    pub bg_input: Color32,
+    pub bg_row_alt: Color32,
+    pub bg_selected: Color32,
+    pub border_color: Color32,
+    pub border_active: Color32,
+    pub text_primary: Color32,
+    pub text_secondary: Color32,
+    pub accent_blue: Color32,
+    pub accent_gold: Color32,
+    pub accent_green: Color32,
+    pub accent_orange: Color32,
+    pub accent_cyan: Color32,
+    pub accent_primary: Color32,
+    pub name: &'static str,
+    pub description: &'static str,
+}
+
+impl AppTheme {
+    pub const fn palette(&self) -> ThemePalette {
+        match self {
+            AppTheme::Default => ThemePalette {
+                bg_root: Color32::from_rgb(20, 22, 26),
+                bg_panel: Color32::from_rgb(26, 29, 34),
+                bg_surface: Color32::from_rgb(31, 35, 42),
+                bg_input: Color32::from_rgb(16, 18, 22),
+                bg_row_alt: Color32::from_rgb(29, 33, 40),
+                bg_selected: Color32::from_rgb(44, 68, 104),
+                border_color: Color32::from_rgb(52, 58, 68),
+                border_active: Color32::from_rgb(96, 148, 218),
+                text_primary: Color32::from_rgb(230, 233, 238),
+                text_secondary: Color32::from_rgb(156, 164, 178),
+                accent_blue: Color32::from_rgb(88, 154, 236),
+                accent_gold: Color32::from_rgb(218, 182, 96),
+                accent_green: Color32::from_rgb(92, 198, 128),
+                accent_orange: Color32::from_rgb(230, 150, 60),
+                accent_cyan: Color32::from_rgb(80, 210, 220),
+                accent_primary: Color32::from_rgb(88, 154, 236),
+                name: "Default Slate",
+                description: "Balanced dark slate with utility gray surfaces and subtle blue accents",
+            },
+            AppTheme::DarkerUiBlue => ThemePalette {
+                bg_root: Color32::from_rgb(10, 13, 20),
+                bg_panel: Color32::from_rgb(14, 19, 28),
+                bg_surface: Color32::from_rgb(19, 26, 38),
+                bg_input: Color32::from_rgb(8, 11, 16),
+                bg_row_alt: Color32::from_rgb(16, 22, 33),
+                bg_selected: Color32::from_rgb(28, 55, 96),
+                border_color: Color32::from_rgb(34, 48, 70),
+                border_active: Color32::from_rgb(58, 130, 240),
+                text_primary: Color32::from_rgb(225, 235, 250),
+                text_secondary: Color32::from_rgb(140, 160, 190),
+                accent_blue: Color32::from_rgb(70, 145, 255),
+                accent_gold: Color32::from_rgb(220, 190, 100),
+                accent_green: Color32::from_rgb(80, 210, 140),
+                accent_orange: Color32::from_rgb(240, 150, 60),
+                accent_cyan: Color32::from_rgb(60, 220, 240),
+                accent_primary: Color32::from_rgb(70, 145, 255),
+                name: "DarkerUI Blue",
+                description: "Deep midnight navy background with vibrant electric blue highlights",
+            },
+            AppTheme::Obsidian => ThemePalette {
+                bg_root: Color32::from_rgb(10, 10, 12),
+                bg_panel: Color32::from_rgb(16, 16, 19),
+                bg_surface: Color32::from_rgb(23, 23, 27),
+                bg_input: Color32::from_rgb(7, 7, 9),
+                bg_row_alt: Color32::from_rgb(20, 20, 24),
+                bg_selected: Color32::from_rgb(42, 44, 52),
+                border_color: Color32::from_rgb(44, 46, 54),
+                border_active: Color32::from_rgb(180, 190, 205),
+                text_primary: Color32::from_rgb(240, 242, 246),
+                text_secondary: Color32::from_rgb(150, 155, 165),
+                accent_blue: Color32::from_rgb(140, 175, 225),
+                accent_gold: Color32::from_rgb(225, 200, 120),
+                accent_green: Color32::from_rgb(100, 205, 140),
+                accent_orange: Color32::from_rgb(235, 155, 75),
+                accent_cyan: Color32::from_rgb(110, 220, 230),
+                accent_primary: Color32::from_rgb(195, 205, 220),
+                name: "Obsidian",
+                description: "Pure pitch black and charcoal noir with icy silver & platinum trim",
+            },
+            AppTheme::Crimson => ThemePalette {
+                bg_root: Color32::from_rgb(18, 11, 14),
+                bg_panel: Color32::from_rgb(25, 15, 19),
+                bg_surface: Color32::from_rgb(34, 20, 25),
+                bg_input: Color32::from_rgb(13, 8, 10),
+                bg_row_alt: Color32::from_rgb(30, 17, 22),
+                bg_selected: Color32::from_rgb(82, 24, 34),
+                border_color: Color32::from_rgb(58, 28, 36),
+                border_active: Color32::from_rgb(220, 55, 75),
+                text_primary: Color32::from_rgb(245, 230, 235),
+                text_secondary: Color32::from_rgb(185, 145, 155),
+                accent_blue: Color32::from_rgb(110, 160, 240),
+                accent_gold: Color32::from_rgb(230, 185, 95),
+                accent_green: Color32::from_rgb(90, 200, 130),
+                accent_orange: Color32::from_rgb(240, 140, 60),
+                accent_cyan: Color32::from_rgb(90, 215, 225),
+                accent_primary: Color32::from_rgb(230, 60, 80),
+                name: "Crimson",
+                description: "Dark burgundy and black rose palette illuminated by ruby crimson",
+            },
+            AppTheme::DarkOrange => ThemePalette {
+                bg_root: Color32::from_rgb(18, 14, 11),
+                bg_panel: Color32::from_rgb(26, 20, 15),
+                bg_surface: Color32::from_rgb(35, 27, 21),
+                bg_input: Color32::from_rgb(13, 10, 8),
+                bg_row_alt: Color32::from_rgb(30, 23, 18),
+                bg_selected: Color32::from_rgb(88, 48, 18),
+                border_color: Color32::from_rgb(62, 44, 30),
+                border_active: Color32::from_rgb(235, 125, 30),
+                text_primary: Color32::from_rgb(245, 235, 225),
+                text_secondary: Color32::from_rgb(180, 155, 135),
+                accent_blue: Color32::from_rgb(95, 155, 235),
+                accent_gold: Color32::from_rgb(235, 195, 80),
+                accent_green: Color32::from_rgb(95, 200, 125),
+                accent_orange: Color32::from_rgb(245, 135, 35),
+                accent_cyan: Color32::from_rgb(85, 215, 220),
+                accent_primary: Color32::from_rgb(245, 135, 35),
+                name: "Dark Orange",
+                description: "Dark ember graphite with warm glowing amber & fiery orange accents",
+            },
+            AppTheme::DarkMagenta => ThemePalette {
+                bg_root: Color32::from_rgb(17, 11, 21),
+                bg_panel: Color32::from_rgb(24, 15, 29),
+                bg_surface: Color32::from_rgb(33, 21, 40),
+                bg_input: Color32::from_rgb(12, 8, 15),
+                bg_row_alt: Color32::from_rgb(28, 18, 34),
+                bg_selected: Color32::from_rgb(80, 26, 92),
+                border_color: Color32::from_rgb(58, 32, 70),
+                border_active: Color32::from_rgb(205, 60, 225),
+                text_primary: Color32::from_rgb(245, 230, 250),
+                text_secondary: Color32::from_rgb(180, 145, 190),
+                accent_blue: Color32::from_rgb(105, 155, 240),
+                accent_gold: Color32::from_rgb(230, 190, 100),
+                accent_green: Color32::from_rgb(90, 200, 135),
+                accent_orange: Color32::from_rgb(240, 145, 65),
+                accent_cyan: Color32::from_rgb(90, 215, 230),
+                accent_primary: Color32::from_rgb(215, 75, 235),
+                name: "Dark Magenta",
+                description: "Midnight plum & violet shadows glowing with vibrant neon magenta",
+            },
+        }
+    }
+}
+
+static ACTIVE_PALETTE: std::sync::RwLock<ThemePalette> =
+    std::sync::RwLock::new(AppTheme::Default.palette());
+
+pub fn active_theme() -> ThemePalette {
+    *ACTIVE_PALETTE.read().unwrap()
+}
+
+// Fallback constants pointing to active theme
 const BG_ROOT: Color32 = Color32::from_rgb(20, 22, 26);
 const BG_PANEL: Color32 = Color32::from_rgb(26, 29, 34);
 const BG_SURFACE: Color32 = Color32::from_rgb(31, 35, 42);
@@ -75,6 +265,7 @@ enum EditorTab {
     WorldState,
     StoryProgression,
     ActiveMods,
+    Settings,
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -120,6 +311,12 @@ struct KupoApp {
     mod_previews_loaded: bool,
     app_icon_tex: Option<TextureHandle>,
     theme_configured: bool,
+    current_theme: AppTheme,
+    current_font: AppFontFamily,
+    ui_scale: f32,
+    theme_dirty: bool,
+    font_dirty: bool,
+    autosave_preview: Option<kupo_core::vanilla::SlotPreview>,
 
     active_memory_card: usize, // 0..10 (Slot 1..10)
     save_type_filter: SaveTypeFilter,
@@ -189,6 +386,12 @@ impl KupoApp {
             mod_previews_loaded: false,
             app_icon_tex: None,
             theme_configured: false,
+            current_theme: AppTheme::Default,
+            current_font: AppFontFamily::Default,
+            ui_scale: 1.0,
+            theme_dirty: true,
+            font_dirty: true,
+            autosave_preview: None,
             active_memory_card: 8, // Default Slot 9
             save_type_filter: SaveTypeFilter::All,
             show_empty_files: false,
@@ -231,11 +434,46 @@ impl KupoApp {
         app
     }
 
+    fn apply_font_and_scale(&self, ctx: &egui::Context) {
+        let mut fonts = egui::FontDefinitions::default();
+        let font_path = match self.current_font {
+            AppFontFamily::SegoeUi => Some(r"C:\Windows\Fonts\segoeui.ttf"),
+            AppFontFamily::Calibri => Some(r"C:\Windows\Fonts\calibri.ttf"),
+            AppFontFamily::Tahoma => Some(r"C:\Windows\Fonts\tahoma.ttf"),
+            AppFontFamily::Arial => Some(r"C:\Windows\Fonts\arial.ttf"),
+            AppFontFamily::Consolas => Some(r"C:\Windows\Fonts\consola.ttf"),
+            AppFontFamily::Default => None,
+        };
+
+        if let Some(path) = font_path {
+            if let Ok(bytes) = std::fs::read(path) {
+                fonts.font_data.insert(
+                    "custom_app_font".to_owned(),
+                    egui::FontData::from_owned(bytes),
+                );
+                if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                    family.insert(0, "custom_app_font".to_owned());
+                }
+            }
+        }
+        ctx.set_fonts(fonts);
+        ctx.set_pixels_per_point(self.ui_scale);
+    }
+
     fn configure_theme(&mut self, ctx: &egui::Context) {
-        if self.theme_configured {
+        if self.font_dirty {
+            self.font_dirty = false;
+            self.apply_font_and_scale(ctx);
+        }
+
+        if !self.theme_dirty && self.theme_configured {
             return;
         }
         self.theme_configured = true;
+        self.theme_dirty = false;
+
+        let p = self.current_theme.palette();
+        *ACTIVE_PALETTE.write().unwrap() = p;
 
         let mut style = (*ctx.style()).clone();
         style.spacing.item_spacing = Vec2::new(6.0, 5.0);
@@ -243,30 +481,30 @@ impl KupoApp {
         style.spacing.window_margin = Margin::same(8.0);
 
         let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = BG_PANEL;
-        visuals.window_fill = BG_ROOT;
-        visuals.extreme_bg_color = BG_INPUT;
-        visuals.faint_bg_color = BG_ROW_ALT;
-        visuals.override_text_color = Some(TEXT_PRIMARY);
+        visuals.panel_fill = p.bg_panel;
+        visuals.window_fill = p.bg_root;
+        visuals.extreme_bg_color = p.bg_input;
+        visuals.faint_bg_color = p.bg_row_alt;
+        visuals.override_text_color = Some(p.text_primary);
 
-        visuals.widgets.noninteractive.bg_fill = BG_SURFACE;
-        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER_COLOR);
-        visuals.widgets.noninteractive. rounding = egui::Rounding::same(2.0);
+        visuals.widgets.noninteractive.bg_fill = p.bg_surface;
+        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border_color);
+        visuals.widgets.noninteractive.rounding = egui::Rounding::same(2.0);
 
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(38, 43, 52);
-        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER_COLOR);
+        visuals.widgets.inactive.bg_fill = p.bg_surface;
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border_color);
         visuals.widgets.inactive.rounding = egui::Rounding::same(2.0);
 
-        visuals.widgets.hovered.bg_fill = Color32::from_rgb(50, 58, 72);
-        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, BORDER_ACTIVE);
+        visuals.widgets.hovered.bg_fill = p.bg_selected;
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.border_active);
         visuals.widgets.hovered.rounding = egui::Rounding::same(2.0);
 
-        visuals.widgets.active.bg_fill = BG_SELECTED;
-        visuals.widgets.active.bg_stroke = Stroke::new(1.0, BORDER_ACTIVE);
+        visuals.widgets.active.bg_fill = p.bg_selected;
+        visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.border_active);
         visuals.widgets.active.rounding = egui::Rounding::same(2.0);
 
-        visuals.selection.bg_fill = BG_SELECTED;
-        visuals.selection.stroke = Stroke::new(1.0, BORDER_ACTIVE);
+        visuals.selection.bg_fill = p.bg_selected;
+        visuals.selection.stroke = Stroke::new(1.0_f32, p.border_active);
 
         style.visuals = visuals;
         ctx.set_style(style);
@@ -437,6 +675,7 @@ impl KupoApp {
                 let latest_slot = container.metadata.latest_slot;
                 let latest_save = container.metadata.latest_save;
                 self.save_path = Some(path.clone());
+                self.autosave_preview = Self::synthesize_autosave_preview(&container, &path);
                 self.container = Some(container);
                 self.status_message = format!("Loaded {}", path.display());
                 self.status_is_error = false;
@@ -459,12 +698,107 @@ impl KupoApp {
         }
     }
 
+    fn synthesize_autosave_preview(
+        container: &VanillaSaveContainer,
+        save_path: &std::path::Path,
+    ) -> Option<kupo_core::vanilla::SlotPreview> {
+        let auto_block_res = container.load_save_block(true, 0, 0);
+        let mem_auto_path = SaveSlotEditor::memoria_save_path_for(save_path, true, 0, 0);
+        let mem_node = if mem_auto_path.exists() {
+            SimpleJsonNode::load_from_file(&mem_auto_path).ok()
+        } else {
+            None
+        };
+
+        if let Ok(Some(block)) = auto_block_res {
+            let mut prev = kupo_core::vanilla::SlotPreview::default();
+            prev.is_valid_block = true;
+            prev.has_data = true;
+            prev.gil = block.common.gil as i64;
+            prev.play_duration = block.setting_95000.time as u64;
+            prev.location = "Autosave Checkpoint".to_string();
+            for (i, p) in block.common.players.iter().take(4).enumerate() {
+                prev.characters[i] = kupo_core::vanilla::PreviewCharInfo {
+                    serial_id: p.info.serial_no as i32,
+                    level: p.level as i32,
+                    name: p.name.clone(),
+                };
+            }
+            if let Some(ref mem) = mem_node {
+                if let Some(sec) = mem
+                    .get("95000_Setting")
+                    .and_then(|s| s.get("00001_time"))
+                    .and_then(|n| n.as_f64())
+                {
+                    prev.play_duration = sec as u64;
+                }
+                if let Some(gil) = mem
+                    .get("40000_Common")
+                    .and_then(|c| c.get("gil"))
+                    .and_then(|n| n.as_i32())
+                {
+                    prev.gil = gil as i64;
+                }
+            }
+            Some(prev)
+        } else if let Some(ref mem) = mem_node {
+            let mut prev = kupo_core::vanilla::SlotPreview::default();
+            prev.is_valid_block = true;
+            prev.has_data = true;
+            prev.location = "Memoria Autosave".to_string();
+            if let Some(sec) = mem
+                .get("95000_Setting")
+                .and_then(|s| s.get("00001_time"))
+                .and_then(|n| n.as_f64())
+            {
+                prev.play_duration = sec as u64;
+            }
+            if let Some(gil) = mem
+                .get("40000_Common")
+                .and_then(|c| c.get("gil"))
+                .and_then(|n| n.as_i32())
+            {
+                prev.gil = gil as i64;
+            }
+            if let Some(players) = mem
+                .get("40000_Common")
+                .and_then(|c| c.get("players"))
+                .and_then(|n| n.as_array())
+            {
+                for (i, p) in players.iter().take(4).enumerate() {
+                    let name = p
+                        .get("name")
+                        .and_then(|n| n.as_value_string())
+                        .unwrap_or_default();
+                    let level = p.get("level").and_then(|n| n.as_i32()).unwrap_or(1);
+                    let serial_id = p
+                        .get("info")
+                        .and_then(|i| i.get("serial_no"))
+                        .and_then(|n| n.as_i32())
+                        .unwrap_or(0);
+                    prev.characters[i] = kupo_core::vanilla::PreviewCharInfo {
+                        serial_id,
+                        level,
+                        name,
+                    };
+                }
+            }
+            Some(prev)
+        } else {
+            None
+        }
+    }
+
     fn select_slot(&mut self, is_autosave: bool, slot_id: usize, save_id: usize) {
         let (Some(ref container), Some(ref save_path)) = (&self.container, &self.save_path) else {
             return;
         };
         let preview = if is_autosave {
-            container.get_preview(0, 0).cloned().unwrap_or_default()
+            if let Some(ref prev) = self.autosave_preview {
+                prev.clone()
+            } else {
+                Self::synthesize_autosave_preview(container, save_path).unwrap_or_default()
+            }
         } else {
             match container.get_preview(slot_id, save_id) {
                 Some(p) => p.clone(),
@@ -493,7 +827,7 @@ impl KupoApp {
                 self.selected_slot_key = Some((is_autosave, slot_id, save_id));
                 self.selected_char_idx = 0;
                 self.status_message = if is_autosave {
-                    "Loaded Autosave.".to_string()
+                    "Loaded Autosave Block.".to_string()
                 } else {
                     format!(
                         "Loaded Slot {} / File {:02} ({})",
@@ -506,10 +840,41 @@ impl KupoApp {
                 self.editor = Some(editor);
             }
             Ok(None) => {
+                let mem_path =
+                    SaveSlotEditor::memoria_save_path_for(save_path, is_autosave, slot_id, save_id);
+                if is_autosave && mem_path.exists() {
+                    if let Ok(mem_node) = SimpleJsonNode::load_from_file(&mem_path) {
+                        // Find any occupied vanilla block to clone
+                        let fallback_vanilla = (0..10)
+                            .find_map(|s| {
+                                (0..15).find_map(|f| container.load_save_block(false, s, f).ok().flatten())
+                            });
+                        if let Some(vanilla_block) = fallback_vanilla {
+                            let editor = SaveSlotEditor::from_parts(
+                                true,
+                                0,
+                                0,
+                                vanilla_block,
+                                preview,
+                                Some(mem_node),
+                                Some(mem_path),
+                            );
+                            self.selected_slot_key = Some((true, 0, 0));
+                            self.selected_char_idx = 0;
+                            self.status_message = "Loaded Memoria Autosave Block.".to_string();
+                            self.status_is_error = false;
+                            self.editor = Some(editor);
+                            return;
+                        }
+                    }
+                }
                 self.selected_slot_key = Some((is_autosave, slot_id, save_id));
                 self.editor = None;
-                self.status_message =
-                    format!("Slot {} / File {:02} is empty.", slot_id + 1, save_id + 1);
+                self.status_message = if is_autosave {
+                    "Autosave block is empty.".to_string()
+                } else {
+                    format!("Slot {} / File {:02} is empty.", slot_id + 1, save_id + 1)
+                };
                 self.status_is_error = false;
             }
             Err(e) => {
@@ -580,12 +945,19 @@ impl KupoApp {
             }
         }
 
-        self.status_message = format!(
-            "Saved Slot {} / File {:02} (Backup snapshot: KupoBackups/{})",
-            editor.slot_id + 1,
-            editor.save_id + 1,
-            snap_folder_name
-        );
+        self.status_message = if editor.is_autosave {
+            format!(
+                "✓ Autosave Block successfully saved (Backup snapshot: KupoBackups/{})",
+                snap_folder_name
+            )
+        } else {
+            format!(
+                "Saved Slot {} / File {:02} (Backup snapshot: KupoBackups/{})",
+                editor.slot_id + 1,
+                editor.save_id + 1,
+                snap_folder_name
+            )
+        };
         self.status_is_error = false;
     }
 }
@@ -642,18 +1014,20 @@ fn format_duration_hms(secs: u64) -> String {
 }
 
 fn section_frame() -> Frame {
+    let p = active_theme();
     Frame::none()
-        .fill(BG_SURFACE)
-        .stroke(Stroke::new(1.0, BORDER_COLOR))
+        .fill(p.bg_surface)
+        .stroke(Stroke::new(1.0_f32, p.border_color))
         .rounding(3.0)
         .inner_margin(Margin::same(10.0))
 }
 
 fn section_header(ui: &mut egui::Ui, title: &str) {
+    let p = active_theme();
     ui.label(
         RichText::new(title)
             .size(12.0)
-            .color(ACCENT_GOLD)
+            .color(p.accent_gold)
             .strong(),
     );
     ui.separator();
@@ -912,6 +1286,7 @@ impl eframe::App for KupoApp {
                 tab5,
                 tab6,
                 tab7,
+                tab8,
                 alt1,
                 alt2,
                 alt3,
@@ -931,6 +1306,7 @@ impl eframe::App for KupoApp {
                     i.modifiers.ctrl && i.key_pressed(egui::Key::Num5),
                     i.modifiers.ctrl && i.key_pressed(egui::Key::Num6),
                     i.modifiers.ctrl && i.key_pressed(egui::Key::Num7),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::Num8),
                     i.modifiers.alt && i.key_pressed(egui::Key::Num1),
                     i.modifiers.alt && i.key_pressed(egui::Key::Num2),
                     i.modifiers.alt && i.key_pressed(egui::Key::Num3),
@@ -983,6 +1359,8 @@ impl eframe::App for KupoApp {
                 self.active_tab = EditorTab::StoryProgression;
             } else if tab7 {
                 self.active_tab = EditorTab::ActiveMods;
+            } else if tab8 {
+                self.active_tab = EditorTab::Settings;
             }
 
             if self.active_tab == EditorTab::Characters {
@@ -1546,8 +1924,20 @@ impl eframe::App for KupoApp {
                             };
                             if show_auto {
                                 let is_auto_sel = self.selected_slot_key == Some((true, 0, 0));
+                                let auto_prev_opt = self.autosave_preview.as_ref();
+                                let has_data = auto_prev_opt.map(|p| p.has_data).unwrap_or(false) || auto_mem;
+                                let location_str = auto_prev_opt
+                                    .map(|p| p.location.as_str())
+                                    .unwrap_or("Autosave Checkpoint");
+
                                 let auto_resp = Frame::none()
-                                    .fill(if is_auto_sel { BG_SELECTED } else { BG_SURFACE })
+                                    .fill(if is_auto_sel {
+                                        BG_SELECTED
+                                    } else if auto_mem {
+                                        Color32::from_rgb(26, 36, 52)
+                                    } else {
+                                        BG_SURFACE
+                                    })
                                     .stroke(Stroke::new(
                                         1.0,
                                         if is_auto_sel {
@@ -1559,31 +1949,68 @@ impl eframe::App for KupoApp {
                                         },
                                     ))
                                     .rounding(2.0)
-                                    .inner_margin(Margin::symmetric(8.0, 5.0))
+                                    .inner_margin(Margin::symmetric(8.0, 6.0))
+                                    .outer_margin(Margin::symmetric(0.0, 2.0))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
-                                            ui.label(RichText::new("Autosave Block").strong());
-                                            ui.with_layout(
-                                                Layout::right_to_left(Align::Center),
-                                                |ui| {
-                                                    if auto_mem {
-                                                        ui.label(
-                                                            RichText::new("[MEMORIA SAVE]")
-                                                                .size(10.0)
-                                                                .color(ACCENT_BLUE)
-                                                                .strong(),
+                                            ui.label(RichText::new("⚡ Autosave").color(ACCENT_GOLD).strong());
+                                            ui.label(RichText::new(location_str).color(TEXT_PRIMARY).strong());
+                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                if auto_mem {
+                                                    ui.label(
+                                                        RichText::new("MEMORIA")
+                                                            .size(10.0)
+                                                            .color(ACCENT_BLUE)
+                                                            .strong(),
+                                                    );
+                                                } else {
+                                                    ui.label(
+                                                        RichText::new("AUTOSAVE")
+                                                            .size(10.0)
+                                                            .color(ACCENT_GOLD)
+                                                            .strong(),
+                                                    );
+                                                }
+                                            });
+                                        });
+
+                                        if let Some(prev) = auto_prev_opt {
+                                            if has_data {
+                                                ui.add_space(2.0);
+                                                ui.horizontal(|ui| {
+                                                    for ch_prev in &prev.characters {
+                                                        draw_portrait(
+                                                            ui,
+                                                            &self.mod_env,
+                                                            &self.portrait_textures,
+                                                            ch_prev.serial_id as i32,
+                                                            ch_prev.serial_id as i32,
+                                                            Vec2::new(18.0, 24.0),
                                                         );
-                                                    } else {
                                                         ui.label(
-                                                            RichText::new("[NORMAL SAVE]")
-                                                                .size(10.0)
-                                                                .color(ACCENT_GOLD)
-                                                                .strong(),
+                                                            RichText::new(format!("Lv.{}", ch_prev.level))
+                                                                .size(11.0)
+                                                                .color(TEXT_SECONDARY),
                                                         );
                                                     }
-                                                },
-                                            );
-                                        });
+                                                });
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        RichText::new(format!("💰 {} gil", prev.gil))
+                                                            .size(11.0)
+                                                            .color(ACCENT_GOLD),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "⏱ {}",
+                                                            format_duration_hms(prev.play_duration as u64)
+                                                        ))
+                                                        .size(11.0)
+                                                        .color(TEXT_SECONDARY),
+                                                    );
+                                                });
+                                            }
+                                        }
                                     });
                                 if ui
                                     .interact(
@@ -1890,7 +2317,7 @@ impl eframe::App for KupoApp {
             });
 
         // 4. WORKSPACE TABS HEADER
-        if self.editor.is_some() {
+        if self.editor.is_some() || self.active_tab == EditorTab::Settings {
             egui::TopBottomPanel::top("workspace_tabs_bar")
                 .frame(
                     Frame::none()
@@ -1945,6 +2372,11 @@ impl eframe::App for KupoApp {
                             .size(13.0)
                             .color(ACCENT_GOLD)
                             .strong(),
+                        );
+                        ui.selectable_value(
+                            &mut self.active_tab,
+                            EditorTab::Settings,
+                            RichText::new("⚙ Settings & Credits").size(13.0).strong(),
                         );
                     });
                 });
@@ -2455,6 +2887,11 @@ impl eframe::App for KupoApp {
                     .inner_margin(Margin::same(12.0)),
             )
             .show(ctx, |ui| {
+                if self.active_tab == EditorTab::Settings {
+                    self.ui_tab_settings(ui);
+                    return;
+                }
+
                 if self.editor.is_none() {
                     ui.centered_and_justified(|ui| {
                         ui.label(
@@ -2474,6 +2911,7 @@ impl eframe::App for KupoApp {
                     EditorTab::WorldState => self.ui_tab_world_state(ui),
                     EditorTab::StoryProgression => self.ui_tab_story_progression(ui),
                     EditorTab::ActiveMods => self.ui_tab_active_mods(ui),
+                    EditorTab::Settings => self.ui_tab_settings(ui),
                 }
             });
     }
@@ -2513,6 +2951,9 @@ impl KupoApp {
                     Vec2::new(56.0, 78.0),
                 );
                 ui.add_space(6.0);
+
+                let mut do_heal_party = false;
+                let mut do_max_gil = false;
 
                 let ch = &mut ed.characters[self.selected_char_idx];
                 ui.vertical(|ui| {
@@ -2584,14 +3025,44 @@ impl KupoApp {
                                 }
                             }
                         }
+
+                        ui.separator();
+                        ui.label(RichText::new("Quick Actions:").color(TEXT_SECONDARY));
+                        if ui
+                            .button("Heal Party")
+                            .on_hover_text("Restore full HP & MP and clear negative statuses for all characters")
+                            .clicked()
+                        {
+                            do_heal_party = true;
+                        }
+                        if ui
+                            .button("Max Gil")
+                            .on_hover_text("Set Party Gil to 9,999,999")
+                            .clicked()
+                        {
+                            do_max_gil = true;
+                        }
                     });
                 });
+
+                if do_heal_party {
+                    for c in &mut ed.characters {
+                        c.cur_hp = c.max_hp;
+                        c.cur_mp = c.max_mp;
+                        c.status = 0;
+                    }
+                    self.status_message = "Healed all characters in party.".into();
+                }
+                if do_max_gil {
+                    ed.gil = 9_999_999;
+                    self.status_message = "Set Gil to 9,999,999.".into();
+                }
             });
         });
 
         ui.add_space(6.0);
 
-        // Sub-navigation & Quick Actions
+        // Sub-navigation
         ui.horizontal(|ui| {
             ui.selectable_value(
                 &mut self.char_sub_tab,
@@ -2613,29 +3084,6 @@ impl KupoApp {
                 CharSubTab::StatusFlags,
                 RichText::new("Status Flags").strong(),
             );
-
-            ui.separator();
-            ui.label(RichText::new("Quick Actions:").color(TEXT_SECONDARY));
-            if ui
-                .button("Heal Party")
-                .on_hover_text("Restore full HP & MP and clear negative statuses for all characters")
-                .clicked()
-            {
-                for c in &mut ed.characters {
-                    c.cur_hp = c.max_hp;
-                    c.cur_mp = c.max_mp;
-                    c.status = 0;
-                }
-                self.status_message = "Healed all characters in party.".into();
-            }
-            if ui
-                .button("Max Gil")
-                .on_hover_text("Set Party Gil to 9,999,999")
-                .clicked()
-            {
-                ed.gil = 9_999_999;
-                self.status_message = "Set Gil to 9,999,999.".into();
-            }
         });
         ui.separator();
 
@@ -3762,7 +4210,8 @@ impl KupoApp {
                         ui.label(RichText::new("Obtained").color(TEXT_SECONDARY).strong());
                     });
                     header.col(|ui| {
-                        ui.label(RichText::new("Used Flag").color(TEXT_SECONDARY).strong());
+                        ui.label(RichText::new("Inspected").color(TEXT_SECONDARY).strong())
+                            .on_hover_text("Key items are marked 'Inspected' once you highlight/check them with the cursor in-game.");
                     });
                 })
                 .body(|body| {
@@ -3813,7 +4262,11 @@ impl KupoApp {
                             }
                         });
                         row.col(|ui| {
-                            if ui.checkbox(&mut used, "Used").changed() {
+                            if ui
+                                .checkbox(&mut used, "Inspected")
+                                .on_hover_text("Checked/highlighted with the cursor in the in-game Key Items menu.")
+                                .changed()
+                            {
                                 changed = true;
                             }
                         });
@@ -5603,6 +6056,290 @@ impl KupoApp {
                 });
             }
         }
+    }
+
+    fn ui_tab_settings(&mut self, ui: &mut egui::Ui) {
+        let p = active_theme();
+        section_frame().show(ui, |ui| {
+            ui.heading(
+                RichText::new("⚙ Application Settings & Credits")
+                    .color(p.accent_gold)
+                    .strong(),
+            );
+            ui.label(
+                RichText::new(
+                    "Customize KupoRecords visual theme, typography font, UI scaling, and view research credits.",
+                )
+                .color(p.text_secondary),
+            );
+            ui.separator();
+            ui.add_space(8.0);
+
+            // Section 1: Themes
+            section_header(ui, "🎨 Color Theme & Visual Aesthetics");
+            ui.label(
+                RichText::new(
+                    "Select from 6 bespoke high-contrast dark themes inspired by Final Fantasy IX and modern IDEs:",
+                )
+                .color(p.text_secondary),
+            );
+            ui.add_space(6.0);
+
+            let themes = [
+                AppTheme::Default,
+                AppTheme::DarkerUiBlue,
+                AppTheme::Obsidian,
+                AppTheme::Crimson,
+                AppTheme::DarkOrange,
+                AppTheme::DarkMagenta,
+            ];
+
+            ui.horizontal_wrapped(|ui| {
+                for th in themes {
+                    let th_p = th.palette();
+                    let is_active = self.current_theme == th;
+                    let card_w = 230.0;
+                    let card_h = 100.0;
+
+                    let resp = Frame::none()
+                        .fill(if is_active {
+                            th_p.bg_selected
+                        } else {
+                            th_p.bg_surface
+                        })
+                        .stroke(Stroke::new(
+                            if is_active { 2.0 } else { 1.0 },
+                            if is_active {
+                                th_p.border_active
+                            } else {
+                                th_p.border_color
+                            },
+                        ))
+                        .rounding(4.0)
+                        .inner_margin(Margin::same(10.0))
+                        .show(ui, |ui| {
+                            ui.set_width(card_w);
+                            ui.set_height(card_h);
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(th_p.name)
+                                            .color(if is_active {
+                                                th_p.accent_gold
+                                            } else {
+                                                th_p.text_primary
+                                            })
+                                            .strong(),
+                                    );
+                                    if is_active {
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    RichText::new("ACTIVE")
+                                                        .color(th_p.accent_green)
+                                                        .strong()
+                                                        .size(10.0),
+                                                );
+                                            },
+                                        );
+                                    }
+                                });
+                                ui.label(
+                                    RichText::new(th_p.description)
+                                        .color(th_p.text_secondary)
+                                        .size(11.0),
+                                );
+                                ui.add_space(6.0);
+                                // Swatches
+                                ui.horizontal(|ui| {
+                                    for col in [
+                                        th_p.bg_root,
+                                        th_p.bg_panel,
+                                        th_p.border_active,
+                                        th_p.accent_primary,
+                                    ] {
+                                        let (rect, _) =
+                                            ui.allocate_exact_size(Vec2::new(22.0, 14.0), Sense::hover());
+                                        ui.painter().rect_filled(rect, 2.0, col);
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            2.0,
+                                            Stroke::new(1.0, th_p.border_color),
+                                        );
+                                    }
+                                });
+                            });
+                        });
+
+                    if ui
+                        .interact(
+                            resp.response.rect,
+                            Id::new(format!("theme_card_{:?}", th)),
+                            Sense::click(),
+                        )
+                        .clicked()
+                    {
+                        self.current_theme = th;
+                        self.theme_dirty = true;
+                    }
+                }
+            });
+
+            ui.add_space(14.0);
+            ui.separator();
+            ui.add_space(8.0);
+
+            // Section 2: Typography & Font Family
+            section_header(ui, "🔤 Typography & App Font");
+            ui.label(
+                RichText::new(
+                    "Change the desktop font family and interface DPI scale (applies in real-time):",
+                )
+                .color(p.text_secondary),
+            );
+            ui.add_space(6.0);
+
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Font Family:").color(p.text_primary).strong());
+                let prev_font = self.current_font;
+                egui::ComboBox::from_id_salt("app_font_select")
+                    .selected_text(self.current_font.label())
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut self.current_font,
+                            AppFontFamily::Default,
+                            "Default (Built-in)",
+                        );
+                        ui.selectable_value(
+                            &mut self.current_font,
+                            AppFontFamily::SegoeUi,
+                            "Segoe UI (Windows Modern UI)",
+                        );
+                        ui.selectable_value(
+                            &mut self.current_font,
+                            AppFontFamily::Calibri,
+                            "Calibri (Clean Sans)",
+                        );
+                        ui.selectable_value(
+                            &mut self.current_font,
+                            AppFontFamily::Tahoma,
+                            "Tahoma (Compact UI)",
+                        );
+                        ui.selectable_value(
+                            &mut self.current_font,
+                            AppFontFamily::Arial,
+                            "Arial (Universal Standard)",
+                        );
+                        ui.selectable_value(
+                            &mut self.current_font,
+                            AppFontFamily::Consolas,
+                            "Consolas (Monospace Code)",
+                        );
+                    });
+                if self.current_font != prev_font {
+                    self.font_dirty = true;
+                }
+
+                ui.add_space(24.0);
+                ui.label(RichText::new("UI Zoom / Scale:").color(p.text_primary).strong());
+                let prev_scale = self.ui_scale;
+                ui.add(
+                    egui::Slider::new(&mut self.ui_scale, 0.8..=1.5)
+                        .step_by(0.05)
+                        .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
+                );
+                if (self.ui_scale - prev_scale).abs() > 0.001 {
+                    self.font_dirty = true;
+                }
+                if ui.small_button("Reset (100%)").clicked() {
+                    self.ui_scale = 1.0;
+                    self.font_dirty = true;
+                }
+            });
+
+            ui.add_space(14.0);
+            ui.separator();
+            ui.add_space(8.0);
+
+            // Section 3: Research & Development Credits
+            section_header(ui, "🏆 Acknowledgements & Special Credits");
+            ui.label(
+                RichText::new(
+                    "KupoRecords is built upon community reverse-engineering of Final Fantasy IX save formats and game systems.",
+                )
+                .color(p.text_secondary),
+            );
+            ui.add_space(6.0);
+
+            Frame::none()
+                .fill(p.bg_panel)
+                .stroke(Stroke::new(1.0, p.border_color))
+                .rounding(4.0)
+                .inner_margin(Margin::same(12.0))
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("• Final Fantasy IX PC Save Format Research:")
+                                    .color(p.accent_gold)
+                                    .strong(),
+                            );
+                            ui.hyperlink_to(
+                                RichText::new("gjoerulv (Qhimm Profile)")
+                                    .color(p.accent_blue)
+                                    .strong(),
+                                "https://forums.qhimm.com/index.php?action=profile;u=3668",
+                            );
+                        });
+                        ui.label(
+                            RichText::new(
+                                "  Special thanks to gjoerulv for documenting the PC/Steam AES encryption algorithms, block structures, checksums, and save containers on the Qhimm Forums.",
+                            )
+                            .color(p.text_secondary),
+                        );
+                        ui.hyperlink_to(
+                            RichText::new("  🔗 Qhimm Forum Thread: FFIX PC Save Format (topic=11494.0)")
+                                .color(p.accent_cyan),
+                            "https://forums.qhimm.com/index.php?topic=11494.0",
+                        );
+                        ui.add_space(8.0);
+
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("• Memoria Final Fantasy IX Engine Mod:")
+                                    .color(p.accent_gold)
+                                    .strong(),
+                            );
+                            ui.hyperlink_to(
+                                RichText::new("Memoria GitHub Repository")
+                                    .color(p.accent_blue)
+                                    .strong(),
+                                "https://github.com/Albeoris/Memoria",
+                            );
+                        });
+                        ui.label(
+                            RichText::new(
+                                "  Thanks to Albeoris and the entire Memoria development team for the groundbreaking C# modding framework and SimpleJSON data model.",
+                            )
+                            .color(p.text_secondary),
+                        );
+                        ui.add_space(8.0);
+
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("• Square Enix:")
+                                    .color(p.accent_gold)
+                                    .strong(),
+                            );
+                            ui.label(
+                                RichText::new("FINAL FANTASY IX original creators, world, and characters.")
+                                    .color(p.text_secondary),
+                            );
+                        });
+                    });
+                });
+        });
     }
 }
 

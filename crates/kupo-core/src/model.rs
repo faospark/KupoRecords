@@ -142,12 +142,15 @@ impl CharacterRecord {
 
     /// Checks if a Support Ability is currently equipped.
     pub fn is_sa_equipped(&self, sa_id: i32) -> bool {
+        if self.sa_extended.contains(&sa_id) {
+            return true;
+        }
         if (0..64).contains(&sa_id) {
             let word = (sa_id / 32) as usize;
             let bit = sa_id % 32;
             (self.sa[word] & (1u32 << bit)) != 0
         } else {
-            self.sa_extended.contains(&sa_id)
+            false
         }
     }
 
@@ -158,21 +161,16 @@ impl CharacterRecord {
             let bit = sa_id % 32;
             if equipped {
                 self.sa[word] |= 1u32 << bit;
-                if !self.sa_extended.contains(&sa_id) {
-                    self.sa_extended.push(sa_id);
-                }
             } else {
                 self.sa[word] &= !(1u32 << bit);
-                self.sa_extended.retain(|&id| id != sa_id);
+            }
+        }
+        if equipped {
+            if !self.sa_extended.contains(&sa_id) {
+                self.sa_extended.push(sa_id);
             }
         } else {
-            if equipped {
-                if !self.sa_extended.contains(&sa_id) {
-                    self.sa_extended.push(sa_id);
-                }
-            } else {
-                self.sa_extended.retain(|&id| id != sa_id);
-            }
+            self.sa_extended.retain(|&id| id != sa_id);
         }
     }
 }
@@ -843,6 +841,17 @@ impl SaveSlotEditor {
             for n in sa_ext_arr {
                 if let Some(id) = n.as_i32() {
                     sa_extended.push(id);
+                    if (0..64).contains(&id) {
+                        sa[(id / 32) as usize] |= 1u32 << (id % 32);
+                    }
+                }
+            }
+        }
+        // Also ensure any bits in sa are present in sa_extended
+        for j in 0..64 {
+            if (sa[(j / 32) as usize] & (1u32 << (j % 32))) != 0 {
+                if !sa_extended.contains(&(j as i32)) {
+                    sa_extended.push(j as i32);
                 }
             }
         }

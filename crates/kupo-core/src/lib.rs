@@ -60,6 +60,9 @@ mod tests {
             .expect("Failed to parse Slot 9 Save 6 block")
             .expect("Slot 9 Save 6 block should not be NONE");
 
+        let auto_res = container.load_save_block(true, 0, 0);
+        assert!(auto_res.is_ok());
+
         // Verify SaveBlock byte-exact round-trip
         let offset = VanillaSaveContainer::save_block_offset(false, 9, 6);
         let cipher_len = SaveCrypto::get_cipher_size((container.metadata.data_size as usize) + 4);
@@ -91,11 +94,26 @@ mod tests {
         // previously larger, the prefix is the exact serialized root node.
         assert!(raw_bytes.len() >= reserialized.len());
         assert_eq!(&raw_bytes[..reserialized.len()], &reserialized[..]);
-        println!(
-            "Memoria save parsed & round-tripped cleanly ({} bytes serialized, {} raw file bytes)",
-            reserialized.len(),
-            raw_bytes.len()
-        );
+
+        let auto_path = Path::new(r"C:\Users\thefao\AppData\LocalLow\SquareEnix\FINAL FANTASY IX\Steam\EncryptedSavedData\SavedData_ww_Memoria_Autosave.dat");
+        if auto_path.exists() {
+            let auto_bytes = std::fs::read(auto_path).unwrap();
+            let auto_node = SimpleJsonNode::from_bytes(&auto_bytes).expect("Failed to deserialize Autosave");
+            let vpath = Path::new(SAMPLE_VANILLA_SAVE);
+            if vpath.exists() {
+                let container = VanillaSaveContainer::load_from_file(vpath).unwrap();
+                if let Ok(Some(vanilla_block)) = container.load_save_block(true, 0, 0) {
+                    let auto_editor = SaveSlotEditor::from_parts(
+                        true, 0, 0,
+                        vanilla_block,
+                        crate::vanilla::SlotPreview::default(),
+                        Some(auto_node),
+                        Some(auto_path.to_path_buf()),
+                    );
+                    assert!(!auto_editor.characters.is_empty());
+                }
+            }
+        }
     }
 
     #[test]
@@ -120,16 +138,6 @@ mod tests {
             Some(mpath.to_path_buf()),
         );
 
-        println!(
-            "Unified Editor: Gil={}, Playtime={:.2}s, Party={:?}, Characters={}, Items={}, RareItems={}, Cards={}",
-            editor.gil,
-            editor.play_time_secs,
-            editor.party_slots,
-            editor.characters.len(),
-            editor.items.len(),
-            editor.rare_items.len(),
-            editor.cards.len()
-        );
         assert!(editor.characters.len() >= 12);
         let zidane = &editor.characters[0];
         assert_eq!(zidane.name, "Zidane");
