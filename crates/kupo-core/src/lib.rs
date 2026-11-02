@@ -131,22 +131,26 @@ mod tests {
             editor.cards.len()
         );
         assert!(editor.characters.len() >= 12);
-        for ch in &editor.characters {
-            println!(
-                "  Char slot_no={} serial={} name='{}' Lv.{} HP={}/{} MP={}/{} Equip={:?} PA_ext={} SA_ext={}",
-                ch.slot_no,
-                ch.serial_no,
-                ch.name,
-                ch.level,
-                ch.cur_hp,
-                ch.max_hp,
-                ch.cur_mp,
-                ch.max_mp,
-                ch.equip,
-                ch.pa_extended.len(),
-                ch.sa_extended.len()
-            );
-        }
+        let zidane = &editor.characters[0];
+        assert_eq!(zidane.name, "Zidane");
+
+        // Verify learned Support Abilities matching in-game save
+        // Auto-Reflect (SA:0, raw_id 192, 95 AP)
+        assert_eq!(zidane.get_ability_ap(0, "SA:0", 192), 95);
+        // Auto-Haste (SA:2, raw_id 194, 55 AP)
+        assert_eq!(zidane.get_ability_ap(0, "SA:2", 194), 55);
+        // Auto-Life (SA:4, raw_id 196, 130 AP)
+        assert_eq!(zidane.get_ability_ap(0, "SA:4", 196), 130);
+        // Accuracy+ (SA:9, raw_id 201, 30 AP)
+        assert_eq!(zidane.get_ability_ap(0, "SA:9", 201), 30);
+        // Long Reach (SA:11, raw_id 203, 170 AP)
+        assert_eq!(zidane.get_ability_ap(0, "SA:11", 203), 170);
+        // Bird Killer (SA:13, raw_id 205, 20 AP)
+        assert_eq!(zidane.get_ability_ap(0, "SA:13", 205), 20);
+        // Stone Killer (SA:15, raw_id 207, 30 AP)
+        assert_eq!(zidane.get_ability_ap(0, "SA:15", 207), 30);
+        // Devil Killer (SA:18, raw_id 210, 25 AP)
+        assert_eq!(zidane.get_ability_ap(0, "SA:18", 210), 25);
 
         editor.sync_to_raw().expect("sync_to_raw failed");
         let mem_time = editor

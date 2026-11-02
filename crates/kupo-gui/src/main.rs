@@ -7,7 +7,7 @@ use eframe::egui::{
 use egui_extras::{Column, TableBuilder};
 use kupo_core::mod_scanner::{rare_item_canonical_note, GameVendor, ModEnvironment};
 use kupo_core::model::{
-    create_save_backup, create_versioned_save_snapshot, list_save_snapshots, restore_save_snapshot,
+    create_versioned_save_snapshot, list_save_snapshots, restore_save_snapshot,
     CardRecord, ItemRecord, RareItemRecord, SaveSlotEditor,
 };
 use kupo_core::simple_json::SimpleJsonNode;
@@ -363,7 +363,75 @@ impl KupoApp {
         }
     }
 
-    fn load_save_container(&mut self, path: PathBuf) {
+    fn parse_slot_and_save_from_filename(filename: &str) -> Option<(bool, usize, usize)> {
+        let fname_lower = filename.to_ascii_lowercase();
+        if fname_lower.contains("autosave") {
+            return Some((true, 0, 0));
+        }
+        if let Some(idx) = fname_lower.find("_memoria_") {
+            let rest = &fname_lower[idx + 9..];
+            let dot = rest.find('.').unwrap_or(rest.len());
+            let parts: Vec<&str> = rest[..dot].split('_').collect();
+            if parts.len() >= 2 {
+                if let (Ok(s), Ok(f)) = (parts[0].parse::<usize>(), parts[1].parse::<usize>()) {
+                    return Some((false, s, f));
+                }
+            }
+        }
+        if let Some(idx) = fname_lower.find("slot") {
+            let rest = &fname_lower[idx + 4..];
+            if let Some(save_idx) = rest.find("_save") {
+                let s_str = &rest[..save_idx];
+                let f_str = &rest[save_idx + 5..];
+                let dot = f_str.find('.').unwrap_or(f_str.len());
+                if let (Ok(s), Ok(f)) = (s_str.parse::<usize>(), f_str[..dot].parse::<usize>()) {
+                    return Some((false, s.saturating_sub(1), f.saturating_sub(1)));
+                }
+            }
+        }
+        None
+    }
+
+    fn load_save_container(&mut self, mut path: PathBuf) {
+        let mut target_slot = None;
+
+        // If path is a Memoria individual slot file, e.g. `SavedData_ww_Memoria_9_6.dat`:
+        if let Some(fname) = path.file_name().and_then(|f| f.to_str()) {
+            if fname.to_ascii_lowercase().contains("_memoria_") {
+                target_slot = Self::parse_slot_and_save_from_filename(fname);
+                // Check if the container file exists in the same directory!
+                if let Some(parent) = path.parent() {
+                    let container_path = parent.join("SavedData_ww.dat");
+                    if container_path.exists()
+                        && container_path
+                            .metadata()
+                            .map(|m| m.len() == kupo_core::vanilla::EXPECTED_FILE_SIZE as u64)
+                            .unwrap_or(false)
+                    {
+                        path = container_path;
+                    }
+                }
+            }
+        }
+
+        // If path size is wrong, check for a valid .dat.bak
+        if path.exists()
+            && path
+                .metadata()
+                .map(|m| m.len() != kupo_core::vanilla::EXPECTED_FILE_SIZE as u64)
+                .unwrap_or(false)
+        {
+            let bak_path = path.with_extension("dat.bak");
+            if bak_path.exists()
+                && bak_path
+                    .metadata()
+                    .map(|m| m.len() == kupo_core::vanilla::EXPECTED_FILE_SIZE as u64)
+                    .unwrap_or(false)
+            {
+                path = bak_path;
+            }
+        }
+
         match VanillaSaveContainer::load_from_file(&path) {
             Ok(container) => {
                 let latest_slot = container.metadata.latest_slot;
@@ -373,7 +441,10 @@ impl KupoApp {
                 self.status_message = format!("Loaded {}", path.display());
                 self.status_is_error = false;
 
-                if (0..10).contains(&latest_slot) && (0..15).contains(&latest_save) {
+                if let Some((is_auto, s, f)) = target_slot {
+                    self.active_memory_card = s;
+                    self.select_slot(is_auto, s, f);
+                } else if (0..10).contains(&latest_slot) && (0..15).contains(&latest_save) {
                     self.active_memory_card = latest_slot as usize;
                     self.select_slot(false, latest_slot as usize, latest_save as usize);
                 } else {
@@ -814,6 +885,18 @@ impl eframe::App for KupoApp {
         self.ensure_portraits_loaded(ctx);
         self.ensure_mod_previews_loaded(ctx);
 
+        // Support Drag & Drop of .dat save files directly onto the window
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        for df in dropped {
+            if let Some(path) = df.path {
+                let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+                if ext.eq_ignore_ascii_case("dat") || ext.eq_ignore_ascii_case("bak") {
+                    self.load_save_container(path);
+                    break;
+                }
+            }
+        }
+
         // 0. GLOBAL KEYBOARD ACCESSIBILITY SHORTCUTS
         let any_popup_open = ctx.memory(|mem| mem.any_popup_open());
         if !any_popup_open {
@@ -1025,6 +1108,29 @@ impl eframe::App for KupoApp {
                         }
                         if let Some(dir) = dlg.pick_folder() {
                             self.set_game_root(dir);
+                        }
+                    }
+
+                    if ui
+                        .button("Select Save File...")
+                        .on_hover_text(format!(
+                            "Current Save: {}\nClick to pick SavedData_ww.dat (or an individual Memoria companion save) directly.",
+                            save_file_str
+                        ))
+                        .clicked()
+                    {
+                        let mut dlg = rfd::FileDialog::new()
+                            .set_title("Select Final Fantasy IX Save File (SavedData_ww.dat or Memoria save)")
+                            .add_filter("FFIX Save Files (*.dat)", &["dat", "bak"]);
+                        if let Some(ref sp) = self.save_path {
+                            if let Some(parent) = sp.parent() {
+                                dlg = dlg.set_directory(parent);
+                            }
+                        } else if let Some(ref gr) = self.game_root {
+                            dlg = dlg.set_directory(gr);
+                        }
+                        if let Some(file) = dlg.pick_file() {
+                            self.load_save_container(file);
                         }
                     }
 
@@ -2925,7 +3031,7 @@ impl KupoApp {
             CharSubTab::SupportAbilities => {
                 section_frame().show(ui, |ui| {
                     // Collect learnable support abilities if available
-                    let sa_items: Vec<(Option<usize>, i32, String, u16, i32, String)> =
+                    let sa_items: Vec<(Option<usize>, i32, i32, String, u16, i32, String)> =
                         if let (false, Some(ref abilities)) = (self.sa_show_all, &learnable_abilities) {
                             abilities
                                 .iter()
@@ -2935,6 +3041,7 @@ impl KupoApp {
                                     (
                                         Some(idx),
                                         a.ability_id,
+                                        a.raw_id,
                                         a.name.clone(),
                                         a.max_ap,
                                         a.gems,
@@ -2952,12 +3059,17 @@ impl KupoApp {
                                     let learn_slot = learnable_abilities.as_ref().and_then(|list| {
                                         list.iter().enumerate().find(|(_, a)| a.is_support && a.ability_id == id).map(|(i, _)| i)
                                     });
-                                    let max_ap = learn_slot
-                                        .and_then(|idx| learnable_abilities.as_ref().map(|l| l[idx].max_ap))
-                                        .unwrap_or(0);
+                                    let (max_ap, raw_id) = learn_slot
+                                        .and_then(|idx| learnable_abilities.as_ref().map(|l| (l[idx].max_ap, l[idx].raw_id)))
+                                        .unwrap_or_else(|| {
+                                            let pool_num = id / 64;
+                                            let id_in_pool = id % 64;
+                                            (0, pool_num * 256 + id_in_pool + 192)
+                                        });
                                     (
                                         learn_slot,
                                         id,
+                                        raw_id,
                                         def.name.clone(),
                                         max_ap,
                                         def.gems_count,
@@ -2992,13 +3104,13 @@ impl KupoApp {
 
                     let learned_count = sa_items
                         .iter()
-                        .filter(|(slot_opt, sa_id, _, max_ap, _, _)| {
-                            if let Some(csv_idx) = slot_opt {
-                                let cur = ch.get_ability_ap(*csv_idx, &format!("SA:{}", sa_id), *sa_id);
-                                *max_ap == 0 || cur >= *max_ap as i32
+                        .filter(|(slot_opt, sa_id, raw_id, _, max_ap, _, _)| {
+                            let cur = if let Some(csv_idx) = slot_opt {
+                                ch.get_ability_ap(*csv_idx, &format!("SA:{}", sa_id), *raw_id)
                             } else {
-                                ch.is_sa_equipped(*sa_id)
-                            }
+                                ch.get_ability_ap_by_id(&format!("SA:{}", sa_id), *raw_id)
+                            };
+                            (*max_ap == 0 && cur > 0) || (*max_ap > 0 && cur >= *max_ap as i32) || ch.is_sa_equipped(*sa_id)
                         })
                         .count();
                     let total_sa = sa_items.len();
@@ -3059,20 +3171,20 @@ impl KupoApp {
 
                         ui.separator();
                         if ui.button(RichText::new("⭐ Master All SAs").strong()).clicked() {
-                            for (slot_opt, sa_id, _, max_ap, _, _) in &sa_items {
+                            for (slot_opt, sa_id, raw_id, _, max_ap, _, _) in &sa_items {
                                 if let Some(csv_idx) = slot_opt {
-                                    ch.set_ability_ap(*csv_idx, &format!("SA:{}", sa_id), *sa_id, *max_ap as i32);
+                                    ch.set_ability_ap(*csv_idx, &format!("SA:{}", sa_id), *raw_id, *max_ap as i32);
                                 }
                             }
                         }
                         if ui.button("⚡ Equip All Learned").clicked() {
-                            for (slot_opt, sa_id, _, max_ap, _, _) in &sa_items {
-                                let is_learned = if let Some(csv_idx) = slot_opt {
-                                    let cur = ch.get_ability_ap(*csv_idx, &format!("SA:{}", sa_id), *sa_id);
-                                    *max_ap == 0 || cur >= *max_ap as i32
+                            for (slot_opt, sa_id, raw_id, _, max_ap, _, _) in &sa_items {
+                                let cur = if let Some(csv_idx) = slot_opt {
+                                    ch.get_ability_ap(*csv_idx, &format!("SA:{}", sa_id), *raw_id)
                                 } else {
-                                    true
+                                    ch.get_ability_ap_by_id(&format!("SA:{}", sa_id), *raw_id)
                                 };
+                                let is_learned = (*max_ap == 0 && cur > 0) || (*max_ap > 0 && cur >= *max_ap as i32) || ch.is_sa_equipped(*sa_id);
                                 if is_learned {
                                     ch.set_sa_equipped(*sa_id, true);
                                 }
@@ -3103,7 +3215,7 @@ impl KupoApp {
                     let filtered_indices: Vec<usize> = sa_items
                         .iter()
                         .enumerate()
-                        .filter(|(_, (_, sa_id, name, _, _, _))| {
+                        .filter(|(_, (_, sa_id, _, name, _, _, _))| {
                             q.is_empty()
                                 || name.to_ascii_lowercase().contains(&q)
                                 || format!("sa:{}", sa_id).contains(&q)
@@ -3150,15 +3262,17 @@ impl KupoApp {
                         .body(|body| {
                             body.rows(26.0, filtered_indices.len(), |mut row| {
                                 let item_idx = filtered_indices[row.index()];
-                                let (slot_opt, sa_id, ref name, max_ap, gems, ref src_mod) = sa_items[item_idx];
+                                let (slot_opt, sa_id, raw_id, ref name, max_ap, gems, ref src_mod) = sa_items[item_idx];
 
                                 let mut is_equipped = ch.is_sa_equipped(sa_id);
                                 let cur_ap = if let Some(csv_idx) = slot_opt {
-                                    ch.get_ability_ap(csv_idx, &format!("SA:{}", sa_id), sa_id)
+                                    ch.get_ability_ap(csv_idx, &format!("SA:{}", sa_id), raw_id)
                                 } else {
-                                    0
+                                    ch.get_ability_ap_by_id(&format!("SA:{}", sa_id), raw_id)
                                 };
-                                let is_learned = slot_opt.is_none() || max_ap == 0 || cur_ap >= max_ap as i32;
+                                let is_learned = (max_ap == 0 && cur_ap > 0)
+                                    || (max_ap > 0 && cur_ap >= max_ap as i32)
+                                    || is_equipped;
                                 let can_equip = is_learned || self.sa_allow_unlearned;
 
                                 row.col(|ui| {
@@ -3215,38 +3329,58 @@ impl KupoApp {
                                     }
                                 });
                                 row.col(|ui| {
-                                    if let Some(csv_idx) = slot_opt {
-                                        let max_i = max_ap as i32;
-                                        let progress = if max_i > 0 {
-                                            (cur_ap as f32 / max_i as f32).clamp(0.0, 1.0)
-                                        } else {
-                                            1.0
-                                        };
-                                        ui.add(
-                                            egui::ProgressBar::new(progress)
-                                                .desired_width(90.0)
-                                                .show_percentage(),
-                                        );
-                                        ui.add_space(4.0);
-                                        let mut temp_ap = cur_ap;
-                                        if ui
-                                            .add(
-                                                egui::DragValue::new(&mut temp_ap)
-                                                    .range(0..=max_i.max(255))
-                                                    .suffix(" AP"),
-                                            )
-                                            .changed()
-                                        {
-                                            ch.set_ability_ap(csv_idx, &format!("SA:{}", sa_id), sa_id, temp_ap);
-                                        }
+                                    let max_i = if max_ap > 0 { max_ap as i32 } else { 255 };
+                                    let progress = if max_ap > 0 {
+                                        (cur_ap as f32 / max_ap as f32).clamp(0.0, 1.0)
+                                    } else if is_learned {
+                                        1.0
                                     } else {
-                                        ui.label(RichText::new("System SA").color(TEXT_SECONDARY));
+                                        0.0
+                                    };
+                                    ui.add(
+                                        egui::ProgressBar::new(progress)
+                                            .desired_width(90.0)
+                                            .show_percentage(),
+                                    );
+                                    ui.add_space(4.0);
+                                    let mut temp_ap = cur_ap;
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut temp_ap)
+                                                .range(0..=max_i.max(255))
+                                                .suffix(" AP"),
+                                        )
+                                        .changed()
+                                    {
+                                        if let Some(csv_idx) = slot_opt {
+                                            ch.set_ability_ap(csv_idx, &format!("SA:{}", sa_id), raw_id, temp_ap);
+                                        } else {
+                                            // Non-CSV SA in pa_extended
+                                            if let Some(e) = ch.pa_extended.iter_mut().find(|e| e.id == raw_id.to_string()) {
+                                                e.cur = temp_ap;
+                                            } else {
+                                                ch.pa_extended.push(kupo_core::model::ExtendedPaEntry {
+                                                    id: raw_id.to_string(),
+                                                    cur: temp_ap,
+                                                });
+                                            }
+                                        }
                                     }
                                 });
                                 row.col(|ui| {
-                                    if let Some(csv_idx) = slot_opt {
-                                        if ui.small_button("Learn").clicked() {
-                                            ch.set_ability_ap(csv_idx, &format!("SA:{}", sa_id), sa_id, max_ap as i32);
+                                    if ui.small_button("Learn").clicked() {
+                                        let target_ap = if max_ap > 0 { max_ap as i32 } else { 255 };
+                                        if let Some(csv_idx) = slot_opt {
+                                            ch.set_ability_ap(csv_idx, &format!("SA:{}", sa_id), raw_id, target_ap);
+                                        } else {
+                                            if let Some(e) = ch.pa_extended.iter_mut().find(|e| e.id == raw_id.to_string()) {
+                                                e.cur = target_ap;
+                                            } else {
+                                                ch.pa_extended.push(kupo_core::model::ExtendedPaEntry {
+                                                    id: raw_id.to_string(),
+                                                    cur: target_ap,
+                                                });
+                                            }
                                         }
                                     }
                                 });

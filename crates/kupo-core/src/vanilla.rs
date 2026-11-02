@@ -1074,6 +1074,50 @@ impl VanillaSaveContainer {
         })
     }
 
+    /// Creates an empty, fully initialized `SavedData_ww.dat` container with empty slots and default headers.
+    pub fn new_empty() -> Result<Self> {
+        let crypto = SaveCrypto::new();
+        let metadata = SaveMetaData {
+            save_version: 1.0,
+            data_size: EXPECTED_SCHEMA_DATA_SIZE,
+            latest_slot: 0,
+            latest_save: 0,
+            latest_timestamp: 0.0,
+            is_game_finish_flag: 0,
+            selected_language: 1, // English
+            is_auto_login: 0,
+            system_achievement_statuses: [0],
+            screen_rotation: 0,
+            reserved: vec![0u8; 249],
+        };
+        let mut raw_bytes = vec![0u8; EXPECTED_FILE_SIZE];
+        let meta_plain = metadata.to_decrypted_bytes()?;
+        let meta_enc = crypto.encrypt(&meta_plain);
+        raw_bytes[0..meta_enc.len()].copy_from_slice(&meta_enc);
+
+        let preview_plain = SlotPreview::default().to_decrypted_bytes()?;
+        let preview_enc = crypto.encrypt(&preview_plain);
+        for i in 0..TOTAL_SAVE_COUNT {
+            let offset = METADATA_RESERVED_SIZE + i * PREVIEW_RESERVED_SIZE;
+            raw_bytes[offset..offset + preview_enc.len()].copy_from_slice(&preview_enc);
+        }
+
+        let mut empty_block = vec![0u8; (EXPECTED_SCHEMA_DATA_SIZE as usize) + 4];
+        empty_block[0..4].copy_from_slice(b"NONE");
+        let block_enc = crypto.encrypt(&empty_block);
+        for i in 0..=TOTAL_SAVE_COUNT {
+            let offset = BASE_SAVE_BLOCK_OFFSET + i * SAVE_BLOCK_SIZE;
+            raw_bytes[offset..offset + block_enc.len()].copy_from_slice(&block_enc);
+        }
+
+        let previews = vec![SlotPreview::default(); TOTAL_SAVE_COUNT];
+        Ok(Self {
+            raw_bytes,
+            metadata,
+            previews,
+        })
+    }
+
     #[inline]
     pub fn preview_index(slot_id: usize, save_id: usize) -> usize {
         slot_id * SAVE_COUNT_PER_SLOT + save_id

@@ -33,13 +33,8 @@ if (-not (Test-Path $BinarySource)) {
 if (Test-Path $GameRoot) {
     $TargetExe = Join-Path $GameRoot "KupoRecords.exe"
     if (Test-Path $TargetExe) {
-        Remove-Item $TargetExe -Force
+        Remove-Item $TargetExe -Force -ErrorAction SilentlyContinue
     }
-    try {
-        New-Item -ItemType SymbolicLink -Path $TargetExe -Target $BinarySource -ErrorAction Stop | Out-Null
-        Write-Host "Created SymbolicLink: $TargetExe -> $BinarySource" -ForegroundColor Green
-    } catch {
-        New-Item -ItemType HardLink -Path $TargetExe -Target $BinarySource -ErrorAction Stop | Out-Null
-        Write-Host "Created HardLink (same-drive link): $TargetExe -> $BinarySource" -ForegroundColor Green
-    }
+    Copy-Item -Path $BinarySource -Destination $TargetExe -Force
+    Write-Host "Deployed binary to: $TargetExe ($(Get-Item $TargetExe | Select-Object -ExpandProperty Length) bytes)" -ForegroundColor Green
 }

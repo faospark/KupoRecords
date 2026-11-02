@@ -79,31 +79,61 @@ pub struct CharacterRecord {
 }
 
 impl CharacterRecord {
-    /// Gets current AP for an ability by CSV line index, raw code ("AA:101"), or raw ID.
+    /// Gets current AP for an ability by CSV line index, raw code ("AA:101", "SA:11"), and raw ID.
     pub fn get_ability_ap(&self, csv_index: usize, raw_code: &str, raw_id: i32) -> i32 {
+        let (_is_sa, abil_id, calc_raw_id) = crate::mod_scanner::parse_ability_code(raw_code);
+        let eff_raw_id = if raw_id != 0 { raw_id } else { calc_raw_id };
+
         if let Some(entry) = self.pa_extended.iter().find(|e| {
-            e.id == raw_code || e.id == raw_id.to_string()
+            e.id == eff_raw_id.to_string()
+                || e.id == raw_code
+                || (abil_id != 0 && e.id == abil_id.to_string())
+                || (raw_id != 0 && e.id == raw_id.to_string())
         }) {
             return entry.cur;
         }
+
         self.pa.get(csv_index).copied().unwrap_or(0)
     }
 
-    /// Sets current AP for an ability by CSV line index, raw code ("AA:101"), or raw ID.
+    /// Looks up AP from `pa_extended` directly by ability code or raw ID (without needing CSV index).
+    pub fn get_ability_ap_by_id(&self, raw_code: &str, raw_id: i32) -> i32 {
+        let (_is_sa, abil_id, calc_raw_id) = crate::mod_scanner::parse_ability_code(raw_code);
+        let eff_raw_id = if raw_id != 0 { raw_id } else { calc_raw_id };
+
+        if let Some(entry) = self.pa_extended.iter().find(|e| {
+            e.id == eff_raw_id.to_string()
+                || e.id == raw_code
+                || (abil_id != 0 && e.id == abil_id.to_string())
+                || (raw_id != 0 && e.id == raw_id.to_string())
+        }) {
+            return entry.cur;
+        }
+        0
+    }
+
+    /// Sets current AP for an ability by CSV line index, raw code ("AA:101", "SA:11"), and raw ID.
     pub fn set_ability_ap(&mut self, csv_index: usize, raw_code: &str, raw_id: i32, ap: i32) {
         if self.pa.len() <= csv_index {
             self.pa.resize(csv_index + 1, 0);
         }
         self.pa[csv_index] = ap;
 
+        let (_is_sa, abil_id, calc_raw_id) = crate::mod_scanner::parse_ability_code(raw_code);
+        let eff_raw_id = if raw_id != 0 { raw_id } else { calc_raw_id };
+        let eff_raw_str = eff_raw_id.to_string();
+
         if !self.pa_extended.is_empty() {
             if let Some(entry) = self.pa_extended.iter_mut().find(|e| {
-                e.id == raw_code || e.id == raw_id.to_string()
+                e.id == eff_raw_str
+                    || e.id == raw_code
+                    || (abil_id != 0 && e.id == abil_id.to_string())
+                    || (raw_id != 0 && e.id == raw_id.to_string())
             }) {
                 entry.cur = ap;
             } else {
                 self.pa_extended.push(ExtendedPaEntry {
-                    id: raw_code.to_string(),
+                    id: eff_raw_str,
                     cur: ap,
                 });
             }
