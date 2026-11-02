@@ -1,0 +1,4779 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use eframe::egui::{
+    self, Align, Color32, ColorImage, FontId, Frame, Id, Layout, Margin, RichText, ScrollArea,
+    Sense, Stroke, TextureHandle, TextureOptions, Vec2,
+};
+use egui_extras::{Column, TableBuilder};
+use kupo_core::mod_scanner::{rare_item_canonical_note, GameVendor, ModEnvironment};
+use kupo_core::model::{
+    create_save_backup, create_versioned_save_snapshot, list_save_snapshots, restore_save_snapshot,
+    CardRecord, ItemRecord, RareItemRecord, SaveSlotEditor,
+};
+use kupo_core::simple_json::SimpleJsonNode;
+use kupo_core::vanilla::{VanillaSaveContainer, SAVE_COUNT_PER_SLOT, SLOT_COUNT};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+
+// ---------------------------------------------------------------------------
+// Clean Native Utility Palette (Zero AI Slop / Zero Toy Badges)
+// ---------------------------------------------------------------------------
+const BG_ROOT: Color32 = Color32::from_rgb(20, 22, 26);
+const BG_PANEL: Color32 = Color32::from_rgb(26, 29, 34);
+const BG_SURFACE: Color32 = Color32::from_rgb(31, 35, 42);
+const BG_INPUT: Color32 = Color32::from_rgb(16, 18, 22);
+const BG_ROW_ALT: Color32 = Color32::from_rgb(29, 33, 40);
+const BG_SELECTED: Color32 = Color32::from_rgb(44, 68, 104);
+const BORDER_COLOR: Color32 = Color32::from_rgb(52, 58, 68);
+const BORDER_ACTIVE: Color32 = Color32::from_rgb(96, 148, 218);
+const TEXT_PRIMARY: Color32 = Color32::from_rgb(230, 233, 238);
+const TEXT_SECONDARY: Color32 = Color32::from_rgb(156, 164, 178);
+const ACCENT_BLUE: Color32 = Color32::from_rgb(88, 154, 236);
+const ACCENT_GOLD: Color32 = Color32::from_rgb(218, 182, 96);
+const ACCENT_GREEN: Color32 = Color32::from_rgb(92, 198, 128);
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum EditorTab {
+    Characters,
+    Inventory,
+    KeyItems,
+    TetraMaster,
+    WorldState,
+    ActiveMods,
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum ModInspectorTab {
+    SubMods,
+    ContributedData,
+    DescriptionAndNotes,
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum CharSubTab {
+    StatsAndEquipment,
+    ActiveAbilities,
+    SupportAbilities,
+    StatusFlags,
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum SaveTypeFilter {
+    All,
+    MemoriaOnly,
+    VanillaOnly,
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum InvCategoryFilter {
+    All,
+    Consumables,
+    Weapons,
+    ArmorAndGear,
+    Accessories,
+}
+
+struct KupoApp {
+    save_path: Option<PathBuf>,
+    game_root: Option<PathBuf>,
+    memoria_repo: Option<PathBuf>,
+    container: Option<VanillaSaveContainer>,
+    mod_env: ModEnvironment,
+    portrait_textures: HashMap<String, TextureHandle>,
+    portraits_loaded: bool,
+    mod_preview_textures: HashMap<String, TextureHandle>,
+    mod_previews_loaded: bool,
+    app_icon_tex: Option<TextureHandle>,
+    theme_configured: bool,
+
+    active_memory_card: usize, // 0..10 (Slot 1..10)
+    save_type_filter: SaveTypeFilter,
+    show_empty_files: bool,
+    selected_slot_key: Option<(bool, usize, usize)>, // (is_autosave, slot_id, save_id)
+    editor: Option<SaveSlotEditor>,
+
+    active_tab: EditorTab,
+    char_sub_tab: CharSubTab,
+    selected_char_idx: usize,
+
+    selected_mod_idx: usize,
+    mod_inspector_tab: ModInspectorTab,
+    mod_search: String,
+
+    inv_category: InvCategoryFilter,
+    item_search: String,
+    rare_search: String,
+    rare_obtained_only: bool,
+    add_item_id: i32,
+    add_item_count: u8,
+    add_item_search: String,
+    equip_search: [String; 5],
+    equip_ignore_restrictions: bool,
+    popup_highlight_idx: usize,
+    focus_search_requested: bool,
+    pa_search: String,
+    sa_search: String,
+    card_search: String,
+
+    status_message: String,
+    status_is_error: bool,
+}
+
+impl KupoApp {
+    fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+        let game_root = ModEnvironment::auto_detect_game_root();
+        let memoria_repo = {
+            let p = PathBuf::from(r"c:\xampp\htdocs\Memoria");
+            if p.exists() {
+                Some(p)
+            } else {
+                None
+            }
+        };
+        let mut mod_env = ModEnvironment::scan(game_root.clone(), memoria_repo.clone());
+        let (save_path, detected_vendor) = ModEnvironment::resolve_save_file(game_root.as_deref());
+        if mod_env.game_vendor == GameVendor::Standalone && detected_vendor != GameVendor::Standalone {
+            mod_env.game_vendor = detected_vendor;
+        }
+
+        let mut app = Self {
+            save_path: None,
+            game_root,
+            memoria_repo,
+            container: None,
+            mod_env,
+            portrait_textures: HashMap::new(),
+            portraits_loaded: false,
+            mod_preview_textures: HashMap::new(),
+            mod_previews_loaded: false,
+            app_icon_tex: None,
+            theme_configured: false,
+            active_memory_card: 8, // Default Slot 9
+            save_type_filter: SaveTypeFilter::All,
+            show_empty_files: false,
+            selected_slot_key: None,
+            editor: None,
+            active_tab: EditorTab::Characters,
+            char_sub_tab: CharSubTab::StatsAndEquipment,
+            selected_char_idx: 0,
+            selected_mod_idx: 0,
+            mod_inspector_tab: ModInspectorTab::SubMods,
+            mod_search: String::new(),
+            inv_category: InvCategoryFilter::All,
+            item_search: String::new(),
+            rare_search: String::new(),
+            rare_obtained_only: false,
+            add_item_id: 236,
+            add_item_count: 10,
+            add_item_search: String::new(),
+            equip_search: Default::default(),
+            equip_ignore_restrictions: false,
+            popup_highlight_idx: 0,
+            focus_search_requested: false,
+            pa_search: String::new(),
+            sa_search: String::new(),
+            card_search: String::new(),
+            status_message: "Ready.".to_string(),
+            status_is_error: false,
+        };
+
+        if let Some(p) = save_path {
+            app.load_save_container(p);
+        }
+
+        app
+    }
+
+    fn configure_theme(&mut self, ctx: &egui::Context) {
+        if self.theme_configured {
+            return;
+        }
+        self.theme_configured = true;
+
+        let mut style = (*ctx.style()).clone();
+        style.spacing.item_spacing = Vec2::new(6.0, 5.0);
+        style.spacing.button_padding = Vec2::new(8.0, 4.0);
+        style.spacing.window_margin = Margin::same(8.0);
+
+        let mut visuals = egui::Visuals::dark();
+        visuals.panel_fill = BG_PANEL;
+        visuals.window_fill = BG_ROOT;
+        visuals.extreme_bg_color = BG_INPUT;
+        visuals.faint_bg_color = BG_ROW_ALT;
+        visuals.override_text_color = Some(TEXT_PRIMARY);
+
+        visuals.widgets.noninteractive.bg_fill = BG_SURFACE;
+        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER_COLOR);
+        visuals.widgets.noninteractive. rounding = egui::Rounding::same(2.0);
+
+        visuals.widgets.inactive.bg_fill = Color32::from_rgb(38, 43, 52);
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER_COLOR);
+        visuals.widgets.inactive.rounding = egui::Rounding::same(2.0);
+
+        visuals.widgets.hovered.bg_fill = Color32::from_rgb(50, 58, 72);
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, BORDER_ACTIVE);
+        visuals.widgets.hovered.rounding = egui::Rounding::same(2.0);
+
+        visuals.widgets.active.bg_fill = BG_SELECTED;
+        visuals.widgets.active.bg_stroke = Stroke::new(1.0, BORDER_ACTIVE);
+        visuals.widgets.active.rounding = egui::Rounding::same(2.0);
+
+        visuals.selection.bg_fill = BG_SELECTED;
+        visuals.selection.stroke = Stroke::new(1.0, BORDER_ACTIVE);
+
+        style.visuals = visuals;
+        ctx.set_style(style);
+
+        if self.app_icon_tex.is_none() {
+            if let Ok(img) = image::load_from_memory(include_bytes!("../assets/icon.png")) {
+                let rgba = img
+                    .resize_exact(48, 48, image::imageops::FilterType::Lanczos3)
+                    .to_rgba8();
+                let size = [rgba.width() as usize, rgba.height() as usize];
+                let color_img = ColorImage::from_rgba_unmultiplied(size, &rgba.into_raw());
+                self.app_icon_tex = Some(ctx.load_texture(
+                    "app_icon_memorycard",
+                    color_img,
+                    TextureOptions::LINEAR,
+                ));
+            }
+        }
+    }
+
+    fn ensure_portraits_loaded(&mut self, ctx: &egui::Context) {
+        if self.portraits_loaded {
+            return;
+        }
+        self.portraits_loaded = true;
+        self.portrait_textures.clear();
+        if let Ok(cropped) = self.mod_env.load_cropped_portraits() {
+            for (name, rgba) in cropped {
+                let size = [rgba.width() as usize, rgba.height() as usize];
+                let pixels = rgba.into_raw();
+                let color_img = ColorImage::from_rgba_unmultiplied(size, &pixels);
+                let tex = ctx.load_texture(
+                    format!("portrait_{}", name),
+                    color_img,
+                    TextureOptions::LINEAR,
+                );
+                self.portrait_textures.insert(name, tex);
+            }
+        }
+    }
+
+    fn ensure_mod_previews_loaded(&mut self, ctx: &egui::Context) {
+        if self.mod_previews_loaded {
+            return;
+        }
+        self.mod_previews_loaded = true;
+        self.mod_preview_textures.clear();
+        for pkg in &self.mod_env.mod_packages {
+            if let Some(ref p) = pkg.preview_image_path {
+                if let Ok(img) = image::open(p) {
+                    let rgba = img.to_rgba8();
+                    let size = [rgba.width() as usize, rgba.height() as usize];
+                    let pixels = rgba.into_raw();
+                    let color_img = ColorImage::from_rgba_unmultiplied(size, &pixels);
+                    let tex = ctx.load_texture(
+                        format!("mod_preview_{}", pkg.folder_id),
+                        color_img,
+                        TextureOptions::LINEAR,
+                    );
+                    self.mod_preview_textures.insert(pkg.folder_id.clone(), tex);
+                }
+            }
+        }
+    }
+
+    fn set_game_root(&mut self, new_root: PathBuf) {
+        self.game_root = Some(new_root.clone());
+        self.mod_env = ModEnvironment::scan(self.game_root.clone(), self.memoria_repo.clone());
+        let (resolved_save, detected_vendor) =
+            ModEnvironment::resolve_save_file(self.game_root.as_deref());
+        if self.mod_env.game_vendor == GameVendor::Standalone
+            && detected_vendor != GameVendor::Standalone
+        {
+            self.mod_env.game_vendor = detected_vendor;
+        }
+        self.portraits_loaded = false;
+        self.mod_previews_loaded = false;
+        if let Some(sp) = resolved_save {
+            self.load_save_container(sp.clone());
+            self.status_message = format!(
+                "Detected {} install at {} | Save: {}",
+                self.mod_env.game_vendor.short_label(),
+                new_root.display(),
+                sp.display()
+            );
+            self.status_is_error = false;
+        } else {
+            self.status_message = format!(
+                "Set game folder to {} ({}), but no SavedData_??.dat was found yet.",
+                new_root.display(),
+                self.mod_env.game_vendor.short_label()
+            );
+            self.status_is_error = true;
+        }
+    }
+
+    fn load_save_container(&mut self, path: PathBuf) {
+        match VanillaSaveContainer::load_from_file(&path) {
+            Ok(container) => {
+                let latest_slot = container.metadata.latest_slot;
+                let latest_save = container.metadata.latest_save;
+                self.save_path = Some(path.clone());
+                self.container = Some(container);
+                self.status_message = format!("Loaded {}", path.display());
+                self.status_is_error = false;
+
+                if (0..10).contains(&latest_slot) && (0..15).contains(&latest_save) {
+                    self.active_memory_card = latest_slot as usize;
+                    self.select_slot(false, latest_slot as usize, latest_save as usize);
+                } else {
+                    self.active_memory_card = 9;
+                    self.select_slot(false, 9, 6);
+                }
+            }
+            Err(e) => {
+                self.status_message = format!("Failed to load save: {}", e);
+                self.status_is_error = true;
+            }
+        }
+    }
+
+    fn select_slot(&mut self, is_autosave: bool, slot_id: usize, save_id: usize) {
+        let (Some(ref container), Some(ref save_path)) = (&self.container, &self.save_path) else {
+            return;
+        };
+        let preview = if is_autosave {
+            container.get_preview(0, 0).cloned().unwrap_or_default()
+        } else {
+            match container.get_preview(slot_id, save_id) {
+                Some(p) => p.clone(),
+                None => return,
+            }
+        };
+
+        match container.load_save_block(is_autosave, slot_id, save_id) {
+            Ok(Some(vanilla_block)) => {
+                let mem_path =
+                    SaveSlotEditor::memoria_save_path_for(save_path, is_autosave, slot_id, save_id);
+                let mem_node = if mem_path.exists() {
+                    SimpleJsonNode::load_from_file(&mem_path).ok()
+                } else {
+                    None
+                };
+                let editor = SaveSlotEditor::from_parts(
+                    is_autosave,
+                    slot_id,
+                    save_id,
+                    vanilla_block,
+                    preview,
+                    mem_node,
+                    Some(mem_path),
+                );
+                self.selected_slot_key = Some((is_autosave, slot_id, save_id));
+                self.selected_char_idx = 0;
+                self.status_message = if is_autosave {
+                    "Loaded Autosave.".to_string()
+                } else {
+                    format!(
+                        "Loaded Slot {} / File {:02} ({})",
+                        slot_id + 1,
+                        save_id + 1,
+                        editor.preview.location
+                    )
+                };
+                self.status_is_error = false;
+                self.editor = Some(editor);
+            }
+            Ok(None) => {
+                self.selected_slot_key = Some((is_autosave, slot_id, save_id));
+                self.editor = None;
+                self.status_message =
+                    format!("Slot {} / File {:02} is empty.", slot_id + 1, save_id + 1);
+                self.status_is_error = false;
+            }
+            Err(e) => {
+                self.status_message = format!("Error reading save block: {}", e);
+                self.status_is_error = true;
+            }
+        }
+    }
+
+    fn save_current_slot(&mut self) {
+        let (Some(ref mut container), Some(ref save_path), Some(ref mut editor)) =
+            (&mut self.container, &self.save_path, &mut self.editor)
+        else {
+            return;
+        };
+
+        if let Err(e) = editor.sync_to_raw() {
+            self.status_message = format!("Failed to sync edits: {}", e);
+            self.status_is_error = true;
+            return;
+        }
+
+        let snap_res = create_versioned_save_snapshot(
+            save_path,
+            editor.memoria_path.as_deref(),
+            editor.is_autosave,
+            editor.slot_id,
+            editor.save_id,
+            &editor.preview.location,
+            editor.gil,
+        );
+        let snap_folder_name = match snap_res {
+            Ok(ref p) => p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "KupoBackups".to_string()),
+            Err(e) => {
+                self.status_message = format!("Backup snapshot failed: {}", e);
+                self.status_is_error = true;
+                return;
+            }
+        };
+
+        if let Err(e) = container.write_save_block(
+            editor.is_autosave,
+            editor.slot_id,
+            editor.save_id,
+            Some(&editor.vanilla),
+            Some(&editor.preview),
+        ) {
+            self.status_message = format!("Failed to encode block: {}", e);
+            self.status_is_error = true;
+            return;
+        }
+
+        if let Err(e) = container.save_to_file(save_path) {
+            self.status_message = format!("Failed to write vanilla save: {}", e);
+            self.status_is_error = true;
+            return;
+        }
+
+        if let (Some(ref mem_tree), Some(ref mem_path)) = (&editor.memoria_tree, &editor.memoria_path)
+        {
+            if let Err(e) = mem_tree.save_to_file(mem_path) {
+                self.status_message = format!("Failed to write Memoria save: {}", e);
+                self.status_is_error = true;
+                return;
+            }
+        }
+
+        self.status_message = format!(
+            "Saved Slot {} / File {:02} (Backup snapshot: KupoBackups/{})",
+            editor.slot_id + 1,
+            editor.save_id + 1,
+            snap_folder_name
+        );
+        self.status_is_error = false;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Clean Portrait & Frame Helpers
+// ---------------------------------------------------------------------------
+fn draw_portrait(
+    ui: &mut egui::Ui,
+    mod_env: &ModEnvironment,
+    portrait_textures: &HashMap<String, TextureHandle>,
+    slot_no: i32,
+    serial_no: i32,
+    size: Vec2,
+) {
+    let sprite = mod_env.avatar_sprite_for_character(slot_no, serial_no);
+    draw_sprite_portrait(ui, portrait_textures, &sprite, size);
+}
+
+fn draw_sprite_portrait(
+    ui: &mut egui::Ui,
+    portrait_textures: &HashMap<String, TextureHandle>,
+    sprite: &str,
+    size: Vec2,
+) {
+    if let Some(tex) = portrait_textures.get(sprite) {
+        Frame::none()
+            .fill(BG_INPUT)
+            .stroke(Stroke::new(1.0, BORDER_COLOR))
+            .rounding(2.0)
+            .show(ui, |ui| {
+                ui.add(egui::Image::new(tex).fit_to_exact_size(size));
+            });
+    } else {
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        ui.painter().rect_filled(rect, 2.0, BG_INPUT);
+        ui.painter()
+            .rect_stroke(rect, 2.0, Stroke::new(1.0, BORDER_COLOR));
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            sprite,
+            FontId::proportional(10.0),
+            TEXT_SECONDARY,
+        );
+    }
+}
+
+fn format_duration_hms(secs: u64) -> String {
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    format!("{:02}:{:02}:{:02}", h, m, s)
+}
+
+fn section_frame() -> Frame {
+    Frame::none()
+        .fill(BG_SURFACE)
+        .stroke(Stroke::new(1.0, BORDER_COLOR))
+        .rounding(3.0)
+        .inner_margin(Margin::same(10.0))
+}
+
+fn section_header(ui: &mut egui::Ui, title: &str) {
+    ui.label(
+        RichText::new(title)
+            .size(12.0)
+            .color(ACCENT_GOLD)
+            .strong(),
+    );
+    ui.separator();
+}
+
+/// Custom searchable item selector using `PopupCloseBehavior::CloseOnClickOutside`
+/// so clicking or typing inside the Filter input NEVER closes the dropdown!
+/// Also supports full keyboard navigation (`ArrowUp`, `ArrowDown`, `PageUp`, `PageDown`, `Enter`, `Escape`)
+/// and per-character + per-slot equipment restriction filtering.
+#[allow(clippy::too_many_arguments)]
+fn draw_searchable_item_selector(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash,
+    current_id: &mut i32,
+    search_buf: &mut String,
+    highlight_idx: &mut usize,
+    mod_env: &ModEnvironment,
+    equip_slot_filter: Option<usize>,
+    char_id_filter: Option<i32>,
+    ignore_restrictions: &mut bool,
+    allow_none: bool,
+    width: f32,
+) {
+    let popup_id = ui.make_persistent_id(id_salt);
+    let sel_text = mod_env.item_name(*current_id);
+
+    let btn_resp = ui.add_sized(
+        [width, 22.0],
+        egui::Button::new(
+            RichText::new(format!("{}  v", sel_text))
+                .size(12.0)
+                .color(TEXT_PRIMARY),
+        ),
+    );
+
+    let mut just_opened = false;
+    if btn_resp.clicked() {
+        ui.memory_mut(|mem| mem.toggle_popup(popup_id));
+        just_opened = ui.memory(|mem| mem.is_popup_open(popup_id));
+        if just_opened {
+            *highlight_idx = 0;
+        }
+    }
+
+    egui::popup_below_widget(
+        ui,
+        popup_id,
+        &btn_resp,
+        egui::PopupCloseBehavior::CloseOnClickOutside,
+        |ui| {
+            ui.set_min_width(width.max(290.0));
+            ui.set_max_width(width.max(320.0));
+
+            let prev_query = search_buf.clone();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Filter:").size(11.5).color(ACCENT_GOLD));
+                let filter_resp = ui.add(
+                    egui::TextEdit::singleline(search_buf)
+                        .desired_width(ui.available_width() - 38.0),
+                );
+                if just_opened {
+                    filter_resp.request_focus();
+                }
+                if ui.small_button("Clr").clicked() {
+                    search_buf.clear();
+                    *highlight_idx = 0;
+                    filter_resp.request_focus();
+                }
+            });
+            if *search_buf != prev_query {
+                *highlight_idx = 0;
+            }
+
+            if equip_slot_filter.is_some() || char_id_filter.is_some() {
+                ui.horizontal(|ui| {
+                    let prev_ignore = *ignore_restrictions;
+                    ui.checkbox(
+                        ignore_restrictions,
+                        RichText::new("Ignore character/slot restrictions")
+                            .size(10.5)
+                            .color(TEXT_SECONDARY),
+                    );
+                    if *ignore_restrictions != prev_ignore {
+                        *highlight_idx = 0;
+                    }
+                });
+            }
+            ui.separator();
+
+            let q = search_buf.trim().to_ascii_lowercase();
+            let mut candidates: Vec<(i32, String)> = Vec::new();
+            if allow_none && (q.is_empty() || "none (255)".contains(&q)) {
+                candidates.push((255, "None (255)".to_string()));
+            }
+
+            for (&id, def) in &mod_env.items {
+                if id == 255 {
+                    continue;
+                }
+                if !*ignore_restrictions {
+                    if let Some(eq_slot) = equip_slot_filter {
+                        if !def.can_equip_in_slot(eq_slot) {
+                            continue;
+                        }
+                    }
+                    if let Some(cid) = char_id_filter {
+                        if !def.can_character_equip(cid) {
+                            continue;
+                        }
+                    }
+                }
+                let lbl = format!("[{:03}] {}", id, def.name);
+                if !q.is_empty() && !lbl.to_ascii_lowercase().contains(&q) {
+                    continue;
+                }
+                candidates.push((id, lbl));
+            }
+
+            if candidates.is_empty() {
+                *highlight_idx = 0;
+            } else if just_opened {
+                if let Some(pos) = candidates.iter().position(|(cid, _)| *cid == *current_id) {
+                    *highlight_idx = pos;
+                } else {
+                    *highlight_idx = 0;
+                }
+            } else if *highlight_idx >= candidates.len() {
+                *highlight_idx = candidates.len() - 1;
+            }
+
+            // Keyboard accessibility inside open popup
+            let mut nav_moved = just_opened;
+            let mut should_close = false;
+            let (down, up, pg_dn, pg_up, enter, esc) = ui.input(|i| {
+                (
+                    i.key_pressed(egui::Key::ArrowDown),
+                    i.key_pressed(egui::Key::ArrowUp),
+                    i.key_pressed(egui::Key::PageDown),
+                    i.key_pressed(egui::Key::PageUp),
+                    i.key_pressed(egui::Key::Enter),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+
+            if esc {
+                should_close = true;
+            } else if !candidates.is_empty() {
+                if down {
+                    *highlight_idx = (*highlight_idx + 1).min(candidates.len() - 1);
+                    nav_moved = true;
+                }
+                if up {
+                    *highlight_idx = highlight_idx.saturating_sub(1);
+                    nav_moved = true;
+                }
+                if pg_dn {
+                    *highlight_idx = (*highlight_idx + 10).min(candidates.len() - 1);
+                    nav_moved = true;
+                }
+                if pg_up {
+                    *highlight_idx = highlight_idx.saturating_sub(10);
+                    nav_moved = true;
+                }
+                if enter {
+                    *current_id = candidates[*highlight_idx].0;
+                    should_close = true;
+                }
+            }
+
+            ScrollArea::vertical()
+                .id_salt((popup_id, "scroll"))
+                .max_height(240.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if candidates.is_empty() {
+                        ui.label(
+                            RichText::new("No matching equippable items.")
+                                .size(11.5)
+                                .color(TEXT_SECONDARY),
+                        );
+                    } else {
+                        for (idx, (id, lbl)) in candidates.iter().enumerate() {
+                            let is_highlighted = idx == *highlight_idx;
+                            let is_current = *id == *current_id;
+                            let text = if is_highlighted {
+                                RichText::new(format!("> {}", lbl))
+                                    .color(Color32::WHITE)
+                                    .strong()
+                            } else if is_current {
+                                RichText::new(lbl).color(ACCENT_GOLD).strong()
+                            } else {
+                                RichText::new(lbl).color(TEXT_PRIMARY)
+                            };
+                            let resp = ui.selectable_label(is_highlighted || is_current, text);
+                            if is_highlighted && nav_moved {
+                                resp.scroll_to_me(Some(Align::Center));
+                            }
+                            if resp.clicked() {
+                                *current_id = *id;
+                                *highlight_idx = idx;
+                                should_close = true;
+                            }
+                        }
+                    }
+                });
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("{} items  |  Up/Down Navigate  |  Enter Select  |  Esc Close", candidates.len()))
+                        .size(10.0)
+                        .color(TEXT_SECONDARY),
+                );
+            });
+
+            if should_close {
+                ui.memory_mut(|mem| mem.close_popup());
+            }
+        },
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Main Application Update
+// ---------------------------------------------------------------------------
+impl eframe::App for KupoApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.configure_theme(ctx);
+        self.ensure_portraits_loaded(ctx);
+        self.ensure_mod_previews_loaded(ctx);
+
+        // 0. GLOBAL KEYBOARD ACCESSIBILITY SHORTCUTS
+        let any_popup_open = ctx.memory(|mem| mem.any_popup_open());
+        if !any_popup_open {
+            let (
+                ctrl_o,
+                ctrl_r,
+                f5,
+                ctrl_f,
+                tab1,
+                tab2,
+                tab3,
+                tab4,
+                tab5,
+                tab6,
+                alt1,
+                alt2,
+                alt3,
+                alt4,
+                alt_up,
+                alt_down,
+            ) = ctx.input(|i| {
+                (
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::O),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::R),
+                    i.key_pressed(egui::Key::F5),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::F),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::Num1),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::Num2),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::Num3),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::Num4),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::Num5),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::Num6),
+                    i.modifiers.alt && i.key_pressed(egui::Key::Num1),
+                    i.modifiers.alt && i.key_pressed(egui::Key::Num2),
+                    i.modifiers.alt && i.key_pressed(egui::Key::Num3),
+                    i.modifiers.alt && i.key_pressed(egui::Key::Num4),
+                    i.modifiers.alt && i.key_pressed(egui::Key::ArrowUp),
+                    i.modifiers.alt && i.key_pressed(egui::Key::ArrowDown),
+                )
+            });
+
+            if ctrl_o {
+                let mut dlg = rfd::FileDialog::new()
+                    .set_title("Select Final Fantasy IX Game Folder (Steam / GOG / Standalone)");
+                if let Some(ref gr) = self.game_root {
+                    dlg = dlg.set_directory(gr);
+                }
+                if let Some(dir) = dlg.pick_folder() {
+                    self.set_game_root(dir);
+                }
+            }
+            if ctrl_r || f5 {
+                self.mod_env = ModEnvironment::scan(
+                    self.game_root.clone(),
+                    self.memoria_repo.clone(),
+                );
+                self.portraits_loaded = false;
+                self.mod_previews_loaded = false;
+                self.status_message = format!(
+                    "Rescanned {} active mod packages ({} folders), {} items, {} portraits.",
+                    self.mod_env.mod_packages.len(),
+                    self.mod_env.active_mod_folders.len(),
+                    self.mod_env.items.len(),
+                    self.mod_env.portrait_sprites.len()
+                );
+                self.status_is_error = false;
+            }
+            if ctrl_f {
+                self.focus_search_requested = true;
+            }
+            if tab1 {
+                self.active_tab = EditorTab::Characters;
+            } else if tab2 {
+                self.active_tab = EditorTab::Inventory;
+            } else if tab3 {
+                self.active_tab = EditorTab::KeyItems;
+            } else if tab4 {
+                self.active_tab = EditorTab::TetraMaster;
+            } else if tab5 {
+                self.active_tab = EditorTab::WorldState;
+            } else if tab6 {
+                self.active_tab = EditorTab::ActiveMods;
+            }
+
+            if self.active_tab == EditorTab::Characters {
+                if alt1 {
+                    self.char_sub_tab = CharSubTab::StatsAndEquipment;
+                } else if alt2 {
+                    self.char_sub_tab = CharSubTab::ActiveAbilities;
+                } else if alt3 {
+                    self.char_sub_tab = CharSubTab::SupportAbilities;
+                } else if alt4 {
+                    self.char_sub_tab = CharSubTab::StatusFlags;
+                }
+                if let Some(ref ed) = self.editor {
+                    if !ed.characters.is_empty() {
+                        if alt_up {
+                            self.selected_char_idx = if self.selected_char_idx == 0 {
+                                ed.characters.len() - 1
+                            } else {
+                                self.selected_char_idx - 1
+                            };
+                        } else if alt_down {
+                            self.selected_char_idx =
+                                (self.selected_char_idx + 1) % ed.characters.len();
+                        }
+                    }
+                }
+            } else if self.active_tab == EditorTab::ActiveMods {
+                if alt1 {
+                    self.mod_inspector_tab = ModInspectorTab::SubMods;
+                } else if alt2 {
+                    self.mod_inspector_tab = ModInspectorTab::ContributedData;
+                } else if alt3 {
+                    self.mod_inspector_tab = ModInspectorTab::DescriptionAndNotes;
+                }
+                if !self.mod_env.mod_packages.is_empty() {
+                    if alt_up {
+                        self.selected_mod_idx = if self.selected_mod_idx == 0 {
+                            self.mod_env.mod_packages.len() - 1
+                        } else {
+                            self.selected_mod_idx - 1
+                        };
+                    } else if alt_down {
+                        self.selected_mod_idx =
+                            (self.selected_mod_idx + 1) % self.mod_env.mod_packages.len();
+                    }
+                }
+            }
+        }
+
+        // 1. NATIVE DESKTOP MENU / TOOLBAR
+        egui::TopBottomPanel::top("top_menubar")
+            .frame(
+                Frame::none()
+                    .fill(BG_ROOT)
+                    .inner_margin(Margin::symmetric(10.0, 6.0))
+                    .stroke(Stroke::new(1.0, BORDER_COLOR)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(ref icon_tex) = self.app_icon_tex {
+                        ui.add(egui::Image::new(icon_tex).fit_to_exact_size(Vec2::new(20.0, 20.0)));
+                    }
+                    ui.label(
+                        RichText::new("KupoRecords")
+                            .size(15.0)
+                            .color(ACCENT_GOLD)
+                            .strong(),
+                    );
+
+                    // Vendor & Game/Save Source Awareness Badge
+                    let vendor_label = format!("[{}]", self.mod_env.game_vendor.short_label());
+                    let vendor_col = match self.mod_env.game_vendor {
+                        GameVendor::Steam => ACCENT_BLUE,
+                        GameVendor::Gog => Color32::from_rgb(184, 118, 240),
+                        GameVendor::WindowsStoreOrEStore => ACCENT_GREEN,
+                        GameVendor::Standalone => TEXT_SECONDARY,
+                    };
+                    let game_dir_str = self
+                        .game_root
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "Not Detected".to_string());
+                    let save_file_str = self
+                        .save_path
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "Not Found".to_string());
+                    let badge_resp = Frame::none()
+                        .fill(BG_SURFACE)
+                        .stroke(Stroke::new(1.0, vendor_col))
+                        .rounding(2.0)
+                        .inner_margin(Margin::symmetric(6.0, 2.0))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(&vendor_label)
+                                    .size(11.0)
+                                    .color(vendor_col)
+                                    .strong(),
+                            );
+                        });
+                    badge_resp.response.on_hover_text(format!(
+                        "Store / Platform Source: {}\nSave Location Standard: {}\nDetected Game Folder: {}\nActive Save Container: {}",
+                        self.mod_env.game_vendor.label(),
+                        self.mod_env.game_vendor.save_location_hint(),
+                        game_dir_str,
+                        save_file_str
+                    ));
+
+                    ui.separator();
+
+                    if ui
+                        .button("Select Game Folder...")
+                        .on_hover_text(format!(
+                            "Current Game Folder: {}\nClick to pick your FINAL FANTASY IX installation folder (Steam / GOG / Standalone) and auto-resolve its save location.",
+                            game_dir_str
+                        ))
+                        .clicked()
+                    {
+                        let mut dlg = rfd::FileDialog::new()
+                            .set_title("Select Final Fantasy IX Game Folder (Steam / GOG / Standalone)");
+                        if let Some(ref gr) = self.game_root {
+                            dlg = dlg.set_directory(gr);
+                        }
+                        if let Some(dir) = dlg.pick_folder() {
+                            self.set_game_root(dir);
+                        }
+                    }
+
+                    if ui
+                        .button("Open Save Folder")
+                        .on_hover_text(format!("Active Save File: {}", save_file_str))
+                        .clicked()
+                    {
+                        let folder = self
+                            .save_path
+                            .as_ref()
+                            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                            .or_else(ModEnvironment::auto_detect_save_dir);
+                        if let Some(dir) = folder {
+                            let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                            self.status_message = format!(
+                                "Opened {} save directory: {}",
+                                self.mod_env.game_vendor.short_label(),
+                                dir.display()
+                            );
+                            self.status_is_error = false;
+                        }
+                    }
+
+                    if let Some(sp) = self.save_path.clone() {
+                        let mut restore_target: Option<PathBuf> = None;
+                        let mut manual_snap = false;
+                        ui.menu_button("Backups v", |ui| {
+                            ui.set_min_width(340.0);
+                            ui.label(
+                                RichText::new("AUTOMATIC & DIAGNOSTIC SAVE BACKUPS")
+                                    .size(11.0)
+                                    .color(ACCENT_GOLD)
+                                    .strong(),
+                            );
+                            ui.label(
+                                RichText::new(
+                                    "Every Save (Ctrl+S) creates a full snapshot in KupoBackups/.",
+                                )
+                                .size(11.0)
+                                .color(TEXT_SECONDARY),
+                            );
+                            ui.separator();
+                            ui.horizontal(|ui| {
+                                if ui.button("Open KupoBackups Folder").clicked() {
+                                    if let Some(parent) = sp.parent() {
+                                        let bdir = parent.join("KupoBackups");
+                                        let _ = std::fs::create_dir_all(&bdir);
+                                        let _ = std::process::Command::new("explorer")
+                                            .arg(&bdir)
+                                            .spawn();
+                                    }
+                                    ui.close_menu();
+                                }
+                                if ui.button("Create Manual Snapshot Now").clicked() {
+                                    manual_snap = true;
+                                    ui.close_menu();
+                                }
+                            });
+                            ui.separator();
+                            let snaps = list_save_snapshots(&sp);
+                            if snaps.is_empty() {
+                                ui.label(
+                                    RichText::new("No snapshots in KupoBackups/ yet.")
+                                        .color(TEXT_SECONDARY),
+                                );
+                            } else {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Click to Restore Snapshot ({} available):",
+                                        snaps.len()
+                                    ))
+                                    .size(11.0)
+                                    .color(TEXT_SECONDARY),
+                                );
+                                ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                                    for snap in snaps {
+                                        if ui.button(&snap.summary_line).clicked() {
+                                            restore_target = Some(snap.folder_path);
+                                            ui.close_menu();
+                                        }
+                                    }
+                                });
+                            }
+                        });
+
+                        if manual_snap {
+                            if let Some(ref ed) = self.editor {
+                                if let Ok(p) = create_versioned_save_snapshot(
+                                    &sp,
+                                    ed.memoria_path.as_deref(),
+                                    ed.is_autosave,
+                                    ed.slot_id,
+                                    ed.save_id,
+                                    &ed.preview.location,
+                                    ed.gil,
+                                ) {
+                                    self.status_message = format!(
+                                        "Created manual backup snapshot: {}",
+                                        p.display()
+                                    );
+                                    self.status_is_error = false;
+                                }
+                            }
+                        }
+
+                        if let Some(snap_dir) = restore_target {
+                            if let Some(save_dir) = sp.parent() {
+                                match restore_save_snapshot(&snap_dir, save_dir) {
+                                    Ok(count) => {
+                                        let prev_sel = self.selected_slot_key;
+                                        self.load_save_container(sp.clone());
+                                        if let Some((auto, s, f)) = prev_sel {
+                                            self.select_slot(auto, s, f);
+                                        }
+                                        self.status_message = format!(
+                                            "Restored {} save file(s) from snapshot {}",
+                                            count,
+                                            snap_dir
+                                                .file_name()
+                                                .map(|n| n.to_string_lossy().to_string())
+                                                .unwrap_or_default()
+                                        );
+                                        self.status_is_error = false;
+                                    }
+                                    Err(e) => {
+                                        self.status_message =
+                                            format!("Failed to restore snapshot: {}", e);
+                                        self.status_is_error = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if ui.button("Reload Mods").clicked() {
+                        self.mod_env = ModEnvironment::scan(
+                            self.game_root.clone(),
+                            self.memoria_repo.clone(),
+                        );
+                        let (resolved_save, detected_vendor) =
+                            ModEnvironment::resolve_save_file(self.game_root.as_deref());
+                        if self.mod_env.game_vendor == GameVendor::Standalone
+                            && detected_vendor != GameVendor::Standalone
+                        {
+                            self.mod_env.game_vendor = detected_vendor;
+                        }
+                        if self.save_path.is_none() {
+                            if let Some(sp) = resolved_save {
+                                self.load_save_container(sp);
+                            }
+                        }
+                        self.portraits_loaded = false;
+                        self.mod_previews_loaded = false;
+                        self.status_message = format!(
+                            "[{}] Rescanned {} active mod packages ({} folders), {} items, {} portraits.",
+                            self.mod_env.game_vendor.short_label(),
+                            self.mod_env.mod_packages.len(),
+                            self.mod_env.active_mod_folders.len(),
+                            self.mod_env.items.len(),
+                            self.mod_env.portrait_sprites.len()
+                        );
+                        self.status_is_error = false;
+                    }
+
+                    if self.editor.is_some() {
+                        ui.separator();
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Save Changes (Ctrl+S)")
+                                        .color(Color32::WHITE)
+                                        .strong(),
+                                )
+                                .fill(Color32::from_rgb(38, 118, 68)),
+                            )
+                            .clicked()
+                            || ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::S))
+                        {
+                            self.save_current_slot();
+                        }
+
+                        ui.separator();
+                        ui.label(RichText::new("Quick Actions:").color(TEXT_SECONDARY));
+                        if ui.button("Heal Party").clicked() {
+                            if let Some(ref mut ed) = self.editor {
+                                for ch in &mut ed.characters {
+                                    ch.cur_hp = ch.max_hp;
+                                    ch.cur_mp = ch.max_mp;
+                                    ch.status = 0;
+                                }
+                                self.status_message = "Healed all characters.".into();
+                            }
+                        }
+                        if ui.button("Max Gil").clicked() {
+                            if let Some(ref mut ed) = self.editor {
+                                ed.gil = 9_999_999;
+                                self.status_message = "Set Gil to 9,999,999.".into();
+                            }
+                        }
+
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if let Some(ref ed) = self.editor {
+                                if ed.has_memoria_ext {
+                                    Frame::none()
+                                        .fill(Color32::from_rgb(24, 42, 68))
+                                        .stroke(Stroke::new(1.0_f32, ACCENT_BLUE))
+                                        .rounding(2.0)
+                                        .inner_margin(Margin::symmetric(8.0, 3.0))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new(
+                                                    "MEMORIA EXTENDED SAVE (Vanilla + Companion File)",
+                                                )
+                                                .size(11.0)
+                                                .color(ACCENT_BLUE)
+                                                .strong(),
+                                            );
+                                        });
+                                } else {
+                                    Frame::none()
+                                        .fill(Color32::from_rgb(48, 38, 22))
+                                        .stroke(Stroke::new(1.0_f32, ACCENT_GOLD))
+                                        .rounding(2.0)
+                                        .inner_margin(Margin::symmetric(8.0, 3.0))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new(
+                                                    "NORMAL VANILLA SAVE (18KB Base Block Only)",
+                                                )
+                                                .size(11.0)
+                                                .color(ACCENT_GOLD)
+                                                .strong(),
+                                            );
+                                        });
+                                }
+                            }
+                        });
+                    }
+                });
+            });
+
+        // 2. BOTTOM STATUS BAR
+        egui::TopBottomPanel::bottom("bottom_statusbar")
+            .frame(
+                Frame::none()
+                    .fill(BG_ROOT)
+                    .inner_margin(Margin::symmetric(10.0, 4.0))
+                    .stroke(Stroke::new(1.0, BORDER_COLOR)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let status_col = if self.status_is_error {
+                        Color32::from_rgb(240, 100, 100)
+                    } else {
+                        TEXT_SECONDARY
+                    };
+                    ui.label(RichText::new(&self.status_message).size(11.5).color(status_col));
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Keys: Ctrl+1..6 Tabs | Alt+Up/Down Select | Ctrl+F Search | Ctrl+S Save   —   Mods: {} ({} folders) | Items: {}",
+                                self.mod_env.mod_packages.len(),
+                                self.mod_env.active_mod_folders.len(),
+                                self.mod_env.items.len(),
+                            ))
+                            .size(11.0)
+                            .color(TEXT_SECONDARY),
+                        );
+                    });
+                });
+            });
+
+        // 3. LEFT SIDEBAR: MEMORY CARD SLOT & FILE SELECTOR
+        // Visually separates Memoria Extended Saves vs Normal Vanilla Saves!
+        egui::SidePanel::left("slot_selector_panel")
+            .resizable(true)
+            .default_width(290.0)
+            .min_width(265.0)
+            .max_width(350.0)
+            .frame(
+                Frame::none()
+                    .fill(BG_ROOT)
+                    .inner_margin(Margin::same(8.0))
+                    .stroke(Stroke::new(1.0, BORDER_COLOR)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("MEMORY CARD SLOTS")
+                            .size(12.0)
+                            .color(ACCENT_GOLD)
+                            .strong(),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.checkbox(&mut self.show_empty_files, "Empty");
+                    });
+                });
+                ui.add_space(3.0);
+
+                // Memory Card Slot Selector (2 rows of 5 buttons: Slot 1..10 showing M:x V:y counts)
+                if let (Some(ref container), Some(ref save_path)) =
+                    (&self.container, &self.save_path)
+                {
+                    egui::Grid::new("memcard_selector_grid")
+                        .num_columns(5)
+                        .spacing([4.0, 4.0])
+                        .show(ui, |ui| {
+                            for s in 0..SLOT_COUNT {
+                                let mut mem_cnt = 0;
+                                let mut van_cnt = 0;
+                                for f in 0..SAVE_COUNT_PER_SLOT {
+                                    if let Some(p) = container.get_preview(s, f) {
+                                        if p.is_valid_block && p.has_data {
+                                            if SaveSlotEditor::memoria_save_path_for(
+                                                save_path, false, s, f,
+                                            )
+                                            .exists()
+                                            {
+                                                mem_cnt += 1;
+                                            } else {
+                                                van_cnt += 1;
+                                            }
+                                        }
+                                    }
+                                }
+                                let selected = self.active_memory_card == s;
+                                let sub = if mem_cnt > 0 && van_cnt > 0 {
+                                    format!("{}M/{}V", mem_cnt, van_cnt)
+                                } else if mem_cnt > 0 {
+                                    format!("{} Mem", mem_cnt)
+                                } else if van_cnt > 0 {
+                                    format!("{} Norm", van_cnt)
+                                } else {
+                                    "Empty".to_string()
+                                };
+                                let label = format!("Slot {}\n{}", s + 1, sub);
+                                let col = if mem_cnt > 0 {
+                                    ACCENT_BLUE
+                                } else if van_cnt > 0 {
+                                    ACCENT_GOLD
+                                } else {
+                                    TEXT_SECONDARY
+                                };
+                                if ui
+                                    .add_sized(
+                                        [50.0, 34.0],
+                                        egui::SelectableLabel::new(
+                                            selected,
+                                            RichText::new(label).size(10.5).color(if selected {
+                                                Color32::WHITE
+                                            } else {
+                                                col
+                                            }),
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    self.active_memory_card = s;
+                                }
+                                if (s + 1) % 5 == 0 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                }
+
+                ui.add_space(4.0);
+                // Filter bar: All vs Memoria Only vs Normal Vanilla Only
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Show:").size(11.0).color(TEXT_SECONDARY));
+                    ui.selectable_value(
+                        &mut self.save_type_filter,
+                        SaveTypeFilter::All,
+                        RichText::new("All").size(11.0),
+                    );
+                    ui.selectable_value(
+                        &mut self.save_type_filter,
+                        SaveTypeFilter::MemoriaOnly,
+                        RichText::new("Memoria Only").size(11.0).color(ACCENT_BLUE),
+                    );
+                    ui.selectable_value(
+                        &mut self.save_type_filter,
+                        SaveTypeFilter::VanillaOnly,
+                        RichText::new("Normal Only").size(11.0).color(ACCENT_GOLD),
+                    );
+                });
+                ui.separator();
+
+                let mut click_target: Option<(bool, usize, usize)> = None;
+
+                if let (Some(ref container), Some(ref save_path)) =
+                    (&self.container, &self.save_path)
+                {
+                    let slot = self.active_memory_card.min(SLOT_COUNT - 1);
+
+                    // Partition files in the selected slot into Memoria Extended vs Normal Vanilla
+                    let mut memoria_files = Vec::new();
+                    let mut vanilla_files = Vec::new();
+
+                    for save in 0..SAVE_COUNT_PER_SLOT {
+                        let Some(prev) = container.get_preview(slot, save) else {
+                            continue;
+                        };
+                        let occupied = prev.is_valid_block && prev.has_data;
+                        if !occupied && !self.show_empty_files {
+                            continue;
+                        }
+                        let has_mem =
+                            SaveSlotEditor::memoria_save_path_for(save_path, false, slot, save)
+                                .exists();
+                        if has_mem {
+                            memoria_files.push((save, prev, occupied));
+                        } else {
+                            vanilla_files.push((save, prev, occupied));
+                        }
+                    }
+
+                    ScrollArea::vertical()
+                        .id_salt("save_files_scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            // Autosave entry at top
+                            let auto_mem =
+                                SaveSlotEditor::memoria_save_path_for(save_path, true, 0, 0)
+                                    .exists();
+                            let show_auto = match self.save_type_filter {
+                                SaveTypeFilter::All => true,
+                                SaveTypeFilter::MemoriaOnly => auto_mem,
+                                SaveTypeFilter::VanillaOnly => !auto_mem,
+                            };
+                            if show_auto {
+                                let is_auto_sel = self.selected_slot_key == Some((true, 0, 0));
+                                let auto_resp = Frame::none()
+                                    .fill(if is_auto_sel { BG_SELECTED } else { BG_SURFACE })
+                                    .stroke(Stroke::new(
+                                        1.0,
+                                        if is_auto_sel {
+                                            BORDER_ACTIVE
+                                        } else if auto_mem {
+                                            Color32::from_rgb(56, 108, 176)
+                                        } else {
+                                            BORDER_COLOR
+                                        },
+                                    ))
+                                    .rounding(2.0)
+                                    .inner_margin(Margin::symmetric(8.0, 5.0))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new("Autosave Block").strong());
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    if auto_mem {
+                                                        ui.label(
+                                                            RichText::new("[MEMORIA SAVE]")
+                                                                .size(10.0)
+                                                                .color(ACCENT_BLUE)
+                                                                .strong(),
+                                                        );
+                                                    } else {
+                                                        ui.label(
+                                                            RichText::new("[NORMAL SAVE]")
+                                                                .size(10.0)
+                                                                .color(ACCENT_GOLD)
+                                                                .strong(),
+                                                        );
+                                                    }
+                                                },
+                                            );
+                                        });
+                                    });
+                                if ui
+                                    .interact(
+                                        auto_resp.response.rect,
+                                        Id::new("autosave_select_row"),
+                                        Sense::click(),
+                                    )
+                                    .clicked()
+                                {
+                                    click_target = Some((true, 0, 0));
+                                }
+                                ui.add_space(6.0);
+                            }
+
+                            // SECTION A: MEMORIA EXTENDED SAVES
+                            if self.save_type_filter != SaveTypeFilter::VanillaOnly {
+                                Frame::none()
+                                    .fill(Color32::from_rgb(24, 42, 68))
+                                    .stroke(Stroke::new(1.0, ACCENT_BLUE))
+                                    .rounding(2.0)
+                                    .inner_margin(Margin::symmetric(6.0, 4.0))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "MEMORIA EXTENDED SAVES ({})",
+                                                    memoria_files.len()
+                                                ))
+                                                .size(11.0)
+                                                .color(ACCENT_BLUE)
+                                                .strong(),
+                                            );
+                                        });
+                                    });
+                                ui.add_space(2.0);
+
+                                if memoria_files.is_empty() {
+                                    ui.label(
+                                        RichText::new("  No Memoria saves in this slot.")
+                                            .size(11.0)
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                } else {
+                                    for &(save, prev, occupied) in &memoria_files {
+                                        let is_selected =
+                                            self.selected_slot_key == Some((false, slot, save));
+                                        let card_resp = Frame::none()
+                                            .fill(if is_selected {
+                                                BG_SELECTED
+                                            } else {
+                                                Color32::from_rgb(26, 36, 52)
+                                            })
+                                            .stroke(Stroke::new(
+                                                1.0,
+                                                if is_selected {
+                                                    BORDER_ACTIVE
+                                                } else {
+                                                    Color32::from_rgb(56, 108, 176)
+                                                },
+                                            ))
+                                            .rounding(2.0)
+                                            .inner_margin(Margin::symmetric(8.0, 6.0))
+                                            .outer_margin(Margin::symmetric(0.0, 2.0))
+                                            .show(ui, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "File {:02}",
+                                                            save + 1
+                                                        ))
+                                                        .color(ACCENT_BLUE)
+                                                        .strong(),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(&prev.location)
+                                                            .color(TEXT_PRIMARY)
+                                                            .strong(),
+                                                    );
+                                                    ui.with_layout(
+                                                        Layout::right_to_left(Align::Center),
+                                                        |ui| {
+                                                            ui.label(
+                                                                RichText::new("MEMORIA")
+                                                                    .size(10.0)
+                                                                    .color(ACCENT_BLUE)
+                                                                    .strong(),
+                                                            );
+                                                        },
+                                                    );
+                                                });
+                                                if occupied {
+                                                    ui.add_space(2.0);
+                                                    ui.horizontal(|ui| {
+                                                        for ch_prev in &prev.characters {
+                                                            if ch_prev.serial_id >= 0
+                                                                && ch_prev.level > 0
+                                                            {
+                                                                let sprite = self
+                                                                    .mod_env
+                                                                    .avatar_sprite_for_character(
+                                                                        -1,
+                                                                        ch_prev.serial_id,
+                                                                    );
+                                                                draw_sprite_portrait(
+                                                                    ui,
+                                                                    &self.portrait_textures,
+                                                                    &sprite,
+                                                                    Vec2::new(22.0, 31.0),
+                                                                );
+                                                            }
+                                                        }
+                                                        ui.with_layout(
+                                                            Layout::right_to_left(Align::Center),
+                                                            |ui| {
+                                                                ui.vertical(|ui| {
+                                                                    ui.label(
+                                                                        RichText::new(format!(
+                                                                            "{} Gil",
+                                                                            prev.gil
+                                                                        ))
+                                                                        .size(11.0)
+                                                                        .color(ACCENT_GOLD),
+                                                                    );
+                                                                    ui.label(
+                                                                        RichText::new(
+                                                                            format_duration_hms(
+                                                                                prev.play_duration,
+                                                                            ),
+                                                                        )
+                                                                        .size(10.5)
+                                                                        .color(TEXT_SECONDARY),
+                                                                    );
+                                                                });
+                                                            },
+                                                        );
+                                                    });
+                                                }
+                                            });
+                                        if ui
+                                            .interact(
+                                                card_resp.response.rect,
+                                                Id::new(("mem_file_card_select", slot, save)),
+                                                Sense::click(),
+                                            )
+                                            .clicked()
+                                        {
+                                            click_target = Some((false, slot, save));
+                                        }
+                                    }
+                                }
+                                ui.add_space(8.0);
+                            }
+
+                            // SECTION B: NORMAL / VANILLA SAVES
+                            if self.save_type_filter != SaveTypeFilter::MemoriaOnly {
+                                Frame::none()
+                                    .fill(Color32::from_rgb(48, 38, 22))
+                                    .stroke(Stroke::new(1.0, ACCENT_GOLD))
+                                    .rounding(2.0)
+                                    .inner_margin(Margin::symmetric(6.0, 4.0))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "NORMAL / VANILLA SAVES ({})",
+                                                    vanilla_files.len()
+                                                ))
+                                                .size(11.0)
+                                                .color(ACCENT_GOLD)
+                                                .strong(),
+                                            );
+                                        });
+                                    });
+                                ui.add_space(2.0);
+
+                                if vanilla_files.is_empty() {
+                                    ui.label(
+                                        RichText::new("  No normal vanilla saves in this slot.")
+                                            .size(11.0)
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                } else {
+                                    for &(save, prev, occupied) in &vanilla_files {
+                                        let is_selected =
+                                            self.selected_slot_key == Some((false, slot, save));
+                                        let card_resp = Frame::none()
+                                            .fill(if is_selected {
+                                                BG_SELECTED
+                                            } else {
+                                                BG_SURFACE
+                                            })
+                                            .stroke(Stroke::new(
+                                                1.0,
+                                                if is_selected {
+                                                    BORDER_ACTIVE
+                                                } else {
+                                                    Color32::from_rgb(96, 82, 48)
+                                                },
+                                            ))
+                                            .rounding(2.0)
+                                            .inner_margin(Margin::symmetric(8.0, 6.0))
+                                            .outer_margin(Margin::symmetric(0.0, 2.0))
+                                            .show(ui, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "File {:02}",
+                                                            save + 1
+                                                        ))
+                                                        .color(ACCENT_GOLD)
+                                                        .strong(),
+                                                    );
+                                                    if occupied {
+                                                        ui.label(
+                                                            RichText::new(&prev.location)
+                                                                .color(TEXT_PRIMARY)
+                                                                .strong(),
+                                                        );
+                                                    } else {
+                                                        ui.label(
+                                                            RichText::new("(Empty)")
+                                                                .color(TEXT_SECONDARY),
+                                                        );
+                                                    }
+                                                    ui.with_layout(
+                                                        Layout::right_to_left(Align::Center),
+                                                        |ui| {
+                                                            ui.label(
+                                                                RichText::new("NORMAL")
+                                                                    .size(10.0)
+                                                                    .color(ACCENT_GOLD)
+                                                                    .strong(),
+                                                            );
+                                                        },
+                                                    );
+                                                });
+                                                if occupied {
+                                                    ui.add_space(2.0);
+                                                    ui.horizontal(|ui| {
+                                                        for ch_prev in &prev.characters {
+                                                            if ch_prev.serial_id >= 0
+                                                                && ch_prev.level > 0
+                                                            {
+                                                                let sprite = self
+                                                                    .mod_env
+                                                                    .avatar_sprite_for_character(
+                                                                        -1,
+                                                                        ch_prev.serial_id,
+                                                                    );
+                                                                draw_sprite_portrait(
+                                                                    ui,
+                                                                    &self.portrait_textures,
+                                                                    &sprite,
+                                                                    Vec2::new(22.0, 31.0),
+                                                                );
+                                                            }
+                                                        }
+                                                        ui.with_layout(
+                                                            Layout::right_to_left(Align::Center),
+                                                            |ui| {
+                                                                ui.vertical(|ui| {
+                                                                    ui.label(
+                                                                        RichText::new(format!(
+                                                                            "{} Gil",
+                                                                            prev.gil
+                                                                        ))
+                                                                        .size(11.0)
+                                                                        .color(ACCENT_GOLD),
+                                                                    );
+                                                                    ui.label(
+                                                                        RichText::new(
+                                                                            format_duration_hms(
+                                                                                prev.play_duration,
+                                                                            ),
+                                                                        )
+                                                                        .size(10.5)
+                                                                        .color(TEXT_SECONDARY),
+                                                                    );
+                                                                });
+                                                            },
+                                                        );
+                                                    });
+                                                }
+                                            });
+                                        if ui
+                                            .interact(
+                                                card_resp.response.rect,
+                                                Id::new(("van_file_card_select", slot, save)),
+                                                Sense::click(),
+                                            )
+                                            .clicked()
+                                        {
+                                            click_target = Some((false, slot, save));
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                }
+
+                if let Some((auto, s, f)) = click_target {
+                    self.select_slot(auto, s, f);
+                }
+            });
+
+        // 4. WORKSPACE TABS HEADER
+        if self.editor.is_some() {
+            egui::TopBottomPanel::top("workspace_tabs_bar")
+                .frame(
+                    Frame::none()
+                        .fill(BG_PANEL)
+                        .inner_margin(Margin::symmetric(12.0, 6.0))
+                        .stroke(Stroke::new(1.0, BORDER_COLOR)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(
+                            &mut self.active_tab,
+                            EditorTab::Characters,
+                            RichText::new("Party & Characters").size(13.0).strong(),
+                        );
+                        ui.selectable_value(
+                            &mut self.active_tab,
+                            EditorTab::Inventory,
+                            RichText::new("Regular Inventory").size(13.0).strong(),
+                        );
+                        ui.selectable_value(
+                            &mut self.active_tab,
+                            EditorTab::KeyItems,
+                            RichText::new("Key / Rare Items").size(13.0).strong(),
+                        );
+                        let card_tab_label = match self.mod_env.tetra_master_config.triple_triad {
+                            1 => "Tetra Triad Cards",
+                            2 => "Triple Triad Cards",
+                            _ => "Tetra Master Cards",
+                        };
+                        ui.selectable_value(
+                            &mut self.active_tab,
+                            EditorTab::TetraMaster,
+                            RichText::new(card_tab_label).size(13.0).strong(),
+                        );
+                        ui.selectable_value(
+                            &mut self.active_tab,
+                            EditorTab::WorldState,
+                            RichText::new("World State & Kills").size(13.0).strong(),
+                        );
+                        ui.selectable_value(
+                            &mut self.active_tab,
+                            EditorTab::ActiveMods,
+                            RichText::new(format!(
+                                "Active Mods ({})",
+                                self.mod_env.mod_packages.len()
+                            ))
+                            .size(13.0)
+                            .color(ACCENT_GOLD)
+                            .strong(),
+                        );
+                    });
+                });
+        }
+
+        // 5. DEDICATED PARTY & RESERVE ROSTER SIDEBAR (Only when on Characters tab)
+        // Physically separates ACTIVE PARTY (4 Slots) from RESERVE ROSTER (Not in Party)!
+        if self.editor.is_some() && self.active_tab == EditorTab::Characters {
+            egui::SidePanel::left("character_roster_sidebar")
+                .resizable(true)
+                .default_width(275.0)
+                .min_width(245.0)
+                .max_width(330.0)
+                .frame(
+                    Frame::none()
+                        .fill(BG_PANEL)
+                        .inner_margin(Margin::same(8.0))
+                        .stroke(Stroke::new(1.0, BORDER_COLOR)),
+                )
+                .show(ctx, |ui| {
+                    let Some(ref mut ed) = self.editor else {
+                        return;
+                    };
+
+                    let all_chars: Vec<(usize, i32, i32, String, u8)> = ed
+                        .characters
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, c)| (idx, c.slot_no, c.serial_no, c.name.clone(), c.level))
+                        .collect();
+
+                    // =========================================================
+                    // SECTION 1: ACTIVE PARTY (4 SLOTS)
+                    // =========================================================
+                    Frame::none()
+                        .fill(Color32::from_rgb(24, 42, 68))
+                        .stroke(Stroke::new(1.0, ACCENT_BLUE))
+                        .rounding(2.0)
+                        .inner_margin(Margin::symmetric(6.0, 4.0))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("ACTIVE PARTY (4 SLOTS)")
+                                    .size(11.5)
+                                    .color(ACCENT_BLUE)
+                                    .strong(),
+                            );
+                        });
+                    ui.add_space(3.0);
+
+                    let mut select_char: Option<usize> = None;
+                    let mut remove_party_slot: Option<usize> = None;
+
+                    for p_idx in 0..4 {
+                        let cur_id = ed.party_slots[p_idx];
+                        let member = all_chars.iter().find(|(_, cid, _, _, _)| *cid == cur_id);
+                        let is_selected = member
+                            .map(|(c_idx, _, _, _, _)| *c_idx == self.selected_char_idx)
+                            .unwrap_or(false);
+
+                        let card = Frame::none()
+                            .fill(if is_selected {
+                                BG_SELECTED
+                            } else {
+                                Color32::from_rgb(28, 36, 48)
+                            })
+                            .stroke(Stroke::new(
+                                1.0,
+                                if is_selected {
+                                    BORDER_ACTIVE
+                                } else {
+                                    Color32::from_rgb(62, 96, 148)
+                                },
+                            ))
+                            .rounding(2.0)
+                            .inner_margin(Margin::symmetric(6.0, 4.0))
+                            .outer_margin(Margin::symmetric(0.0, 1.5))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    if let Some(&(c_idx, slot_no, serial_no, ref name, level)) =
+                                        member
+                                    {
+                                        draw_portrait(
+                                            ui,
+                                            &self.mod_env,
+                                            &self.portrait_textures,
+                                            slot_no,
+                                            serial_no,
+                                            Vec2::new(30.0, 42.0),
+                                        );
+                                        ui.vertical(|ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new(format!("P{}:", p_idx + 1))
+                                                        .size(11.0)
+                                                        .color(ACCENT_GOLD)
+                                                        .strong(),
+                                                );
+                                                ui.label(
+                                                    RichText::new(name)
+                                                        .size(12.5)
+                                                        .color(TEXT_PRIMARY)
+                                                        .strong(),
+                                                );
+                                            });
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "Lv.{:02} | ID {:02}",
+                                                    level, slot_no
+                                                ))
+                                                .size(10.5)
+                                                .color(TEXT_SECONDARY),
+                                            );
+                                        });
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                if ui
+                                                    .small_button("Bench")
+                                                    .on_hover_text(
+                                                        "Remove from Active Party to Reserve Roster",
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    remove_party_slot = Some(p_idx);
+                                                }
+                                                if ui.small_button("Edit").clicked() {
+                                                    select_char = Some(c_idx);
+                                                }
+                                            },
+                                        );
+                                    } else {
+                                        draw_sprite_portrait(
+                                            ui,
+                                            &self.portrait_textures,
+                                            "EMPTY",
+                                            Vec2::new(30.0, 42.0),
+                                        );
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "Party Slot #{} — Empty",
+                                                    p_idx + 1
+                                                ))
+                                                .size(12.0)
+                                                .color(TEXT_SECONDARY),
+                                            );
+                                            ui.label(
+                                                RichText::new(
+                                                    "Click '+ Party' on a Reserve member below",
+                                                )
+                                                .size(10.0)
+                                                .color(TEXT_SECONDARY),
+                                            );
+                                        });
+                                    }
+                                });
+                            });
+
+                        if let Some(&(c_idx, _, _, _, _)) = member {
+                            if ui
+                                .interact(
+                                    card.response.rect,
+                                    Id::new(("active_party_card_click", p_idx)),
+                                    Sense::click(),
+                                )
+                                .clicked()
+                            {
+                                select_char = Some(c_idx);
+                            }
+                        }
+                    }
+
+                    if let Some(slot_to_clear) = remove_party_slot {
+                        ed.party_slots[slot_to_clear] = 255;
+                    }
+
+                    ui.add_space(8.0);
+
+                    // =========================================================
+                    // SECTION 2: RESERVE ROSTER (BENCH — NOT IN ACTIVE PARTY)
+                    // =========================================================
+                    let reserve_chars: Vec<(usize, i32, i32, String, u8)> = all_chars
+                        .into_iter()
+                        .filter(|(_, cid, _, _, _)| !ed.party_slots.contains(cid))
+                        .collect();
+
+                    Frame::none()
+                        .fill(Color32::from_rgb(38, 42, 50))
+                        .stroke(Stroke::new(1.0, BORDER_COLOR))
+                        .rounding(2.0)
+                        .inner_margin(Margin::symmetric(6.0, 4.0))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "RESERVE ROSTER — BENCH ({})",
+                                    reserve_chars.len()
+                                ))
+                                .size(11.5)
+                                .color(ACCENT_GOLD)
+                                .strong(),
+                            );
+                        });
+                    ui.add_space(3.0);
+
+                    let mut add_to_party_cid: Option<(i32, usize)> = None;
+
+                    ScrollArea::vertical()
+                        .id_salt("reserve_roster_scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            for (idx, slot_no, serial_no, name, level) in &reserve_chars {
+                                let selected = self.selected_char_idx == *idx;
+                                let row = Frame::none()
+                                    .fill(if selected { BG_SELECTED } else { BG_SURFACE })
+                                    .stroke(Stroke::new(
+                                        1.0,
+                                        if selected {
+                                            BORDER_ACTIVE
+                                        } else {
+                                            BORDER_COLOR
+                                        },
+                                    ))
+                                    .rounding(2.0)
+                                    .inner_margin(Margin::symmetric(6.0, 4.0))
+                                    .outer_margin(Margin::symmetric(0.0, 1.5))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            draw_portrait(
+                                                ui,
+                                                &self.mod_env,
+                                                &self.portrait_textures,
+                                                *slot_no,
+                                                *serial_no,
+                                                Vec2::new(30.0, 42.0),
+                                            );
+                                            ui.vertical(|ui| {
+                                                ui.label(
+                                                    RichText::new(name)
+                                                        .size(12.5)
+                                                        .color(TEXT_PRIMARY)
+                                                        .strong(),
+                                                );
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "Lv.{:02} | ID {:02}",
+                                                        level, slot_no
+                                                    ))
+                                                    .size(10.5)
+                                                    .color(TEXT_SECONDARY),
+                                                );
+                                            });
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    if ui
+                                                        .small_button("+ Party")
+                                                        .on_hover_text(
+                                                            "Move character into Active Party",
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        add_to_party_cid = Some((*slot_no, *idx));
+                                                    }
+                                                },
+                                            );
+                                        });
+                                    });
+
+                                if ui
+                                    .interact(
+                                        row.response.rect,
+                                        Id::new(("reserve_roster_item", *idx)),
+                                        Sense::click(),
+                                    )
+                                    .clicked()
+                                {
+                                    select_char = Some(*idx);
+                                }
+                            }
+                        });
+
+                    if let Some((cid, char_idx)) = add_to_party_cid {
+                        // Put into first empty party slot (255 or < 0), or replace slot 3 if full
+                        if let Some(empty_pos) =
+                            ed.party_slots.iter().position(|&s| s == 255 || s < 0)
+                        {
+                            ed.party_slots[empty_pos] = cid;
+                        } else {
+                            ed.party_slots[3] = cid;
+                        }
+                        self.selected_char_idx = char_idx;
+                    }
+                    if let Some(c_idx) = select_char {
+                        self.selected_char_idx = c_idx;
+                    }
+                });
+        }
+
+        // 5B. DEDICATED ACTIVE MOD PACKAGES SIDEBAR (Only when on ActiveMods tab)
+        if self.editor.is_some() && self.active_tab == EditorTab::ActiveMods {
+            egui::SidePanel::left("active_mods_sidebar")
+                .resizable(true)
+                .default_width(310.0)
+                .min_width(270.0)
+                .max_width(390.0)
+                .frame(
+                    Frame::none()
+                        .fill(BG_PANEL)
+                        .inner_margin(Margin::same(8.0))
+                        .stroke(Stroke::new(1.0_f32, BORDER_COLOR)),
+                )
+                .show(ctx, |ui| {
+                    Frame::none()
+                        .fill(Color32::from_rgb(24, 42, 68))
+                        .stroke(Stroke::new(1.0_f32, ACCENT_BLUE))
+                        .rounding(2.0)
+                        .inner_margin(Margin::symmetric(8.0, 5.0))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "ACTIVE MOD PACKAGES ({} MODS / {} LAYERS)",
+                                    self.mod_env.mod_packages.len(),
+                                    self.mod_env.active_mod_folders.len()
+                                ))
+                                .size(11.5)
+                                .color(ACCENT_BLUE)
+                                .strong(),
+                            );
+                        });
+                    ui.add_space(4.0);
+
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Filter:").size(11.5).color(TEXT_SECONDARY));
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut self.mod_search)
+                                .desired_width(ui.available_width()),
+                        );
+                        if self.focus_search_requested {
+                            r.request_focus();
+                            self.focus_search_requested = false;
+                        }
+                    });
+                    ui.add_space(4.0);
+
+                    let mq = self.mod_search.to_ascii_lowercase();
+                    let mut clicked_mod = None;
+
+                    ScrollArea::vertical()
+                        .id_salt("active_mod_packages_scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            for (idx, pkg) in self.mod_env.mod_packages.iter().enumerate() {
+                                if !mq.is_empty()
+                                    && !pkg.display_name.to_ascii_lowercase().contains(&mq)
+                                    && !pkg.folder_id.to_ascii_lowercase().contains(&mq)
+                                    && !pkg.author.to_ascii_lowercase().contains(&mq)
+                                    && !pkg.category.to_ascii_lowercase().contains(&mq)
+                                {
+                                    continue;
+                                }
+
+                                let is_sel = self.selected_mod_idx == idx;
+                                let has_data = pkg.contributed_items > 0
+                                    || pkg.contributed_abilities > 0
+                                    || pkg.contributed_characters > 0
+                                    || pkg.is_active_portrait_atlas;
+
+                                let card = Frame::none()
+                                    .fill(if is_sel {
+                                        BG_SELECTED
+                                    } else if has_data {
+                                        Color32::from_rgb(28, 36, 48)
+                                    } else {
+                                        BG_SURFACE
+                                    })
+                                    .stroke(Stroke::new(
+                                        1.0_f32,
+                                        if is_sel {
+                                            BORDER_ACTIVE
+                                        } else if has_data {
+                                            Color32::from_rgb(62, 102, 158)
+                                        } else {
+                                            BORDER_COLOR
+                                        },
+                                    ))
+                                    .rounding(2.0)
+                                    .inner_margin(Margin::symmetric(8.0, 6.0))
+                                    .outer_margin(Margin::symmetric(0.0, 2.0))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(format!("#{:02}", pkg.priority_rank))
+                                                    .size(11.5)
+                                                    .color(ACCENT_GOLD)
+                                                    .monospace()
+                                                    .strong(),
+                                            );
+                                            ui.label(
+                                                RichText::new(&pkg.display_name)
+                                                    .size(13.0)
+                                                    .color(TEXT_PRIMARY)
+                                                    .strong(),
+                                            );
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    ui.label(
+                                                        RichText::new(format!("v{}", pkg.version))
+                                                            .size(10.5)
+                                                            .color(ACCENT_BLUE)
+                                                            .strong(),
+                                                    );
+                                                },
+                                            );
+                                        });
+
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "by {}  |  {}",
+                                                    pkg.author, pkg.category
+                                                ))
+                                                .size(11.0)
+                                                .color(TEXT_SECONDARY),
+                                            );
+                                        });
+
+                                        // Submods + Contributed Game Data badges
+                                        ui.horizontal_wrapped(|ui| {
+                                            if !pkg.active_submods.is_empty() {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "[{} Sub-Mods]",
+                                                        pkg.active_submods.len()
+                                                    ))
+                                                    .size(10.5)
+                                                    .color(ACCENT_GOLD),
+                                                );
+                                            }
+                                            if pkg.contributed_items > 0 {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "[+{} Items]",
+                                                        pkg.contributed_items
+                                                    ))
+                                                    .size(10.5)
+                                                    .color(ACCENT_GREEN)
+                                                    .strong(),
+                                                );
+                                            }
+                                            if pkg.contributed_abilities > 0 {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "[+{} Abilities]",
+                                                        pkg.contributed_abilities
+                                                    ))
+                                                    .size(10.5)
+                                                    .color(ACCENT_BLUE)
+                                                    .strong(),
+                                                );
+                                            }
+                                            if pkg.contributed_characters > 0 {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "[+{} Chars]",
+                                                        pkg.contributed_characters
+                                                    ))
+                                                    .size(10.5)
+                                                    .color(ACCENT_GOLD)
+                                                    .strong(),
+                                                );
+                                            }
+                                            if pkg.is_active_portrait_atlas {
+                                                ui.label(
+                                                    RichText::new("[Active Portraits]")
+                                                        .size(10.5)
+                                                        .color(ACCENT_GREEN)
+                                                        .strong(),
+                                                );
+                                            }
+                                        });
+                                    });
+
+                                if ui
+                                    .interact(
+                                        card.response.rect,
+                                        Id::new(("mod_package_select", idx)),
+                                        Sense::click(),
+                                    )
+                                    .clicked()
+                                {
+                                    clicked_mod = Some(idx);
+                                }
+                            }
+                        });
+
+                    if let Some(m) = clicked_mod {
+                        self.selected_mod_idx = m;
+                    }
+                });
+        }
+
+        // 6. MAIN CENTRAL PANEL
+        egui::CentralPanel::default()
+            .frame(
+                Frame::none()
+                    .fill(BG_PANEL)
+                    .inner_margin(Margin::same(12.0)),
+            )
+            .show(ctx, |ui| {
+                if self.editor.is_none() {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(
+                            RichText::new("Select an occupied save file on the left to inspect and edit.")
+                                .size(14.0)
+                                .color(TEXT_SECONDARY),
+                        );
+                    });
+                    return;
+                }
+
+                match self.active_tab {
+                    EditorTab::Characters => self.ui_tab_characters(ui),
+                    EditorTab::Inventory => self.ui_tab_inventory(ui),
+                    EditorTab::KeyItems => self.ui_tab_key_items(ui),
+                    EditorTab::TetraMaster => self.ui_tab_tetra_master(ui),
+                    EditorTab::WorldState => self.ui_tab_world_state(ui),
+                    EditorTab::ActiveMods => self.ui_tab_active_mods(ui),
+                }
+            });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Clean Tab Views (Using TableBuilder for crisp alignment)
+// ---------------------------------------------------------------------------
+impl KupoApp {
+    fn ui_tab_characters(&mut self, ui: &mut egui::Ui) {
+        let Some(ref mut ed) = self.editor else {
+            return;
+        };
+
+        if self.selected_char_idx >= ed.characters.len() {
+            self.selected_char_idx = 0;
+        }
+        let ch_slot_no = ed.characters[self.selected_char_idx].slot_no;
+        let ch_serial_no = ed.characters[self.selected_char_idx].serial_no;
+        let sprite_id = self
+            .mod_env
+            .avatar_sprite_for_character(ch_slot_no, ch_serial_no);
+
+        // Selected Character Header
+        section_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                draw_portrait(
+                    ui,
+                    &self.mod_env,
+                    &self.portrait_textures,
+                    ch_slot_no,
+                    ch_serial_no,
+                    Vec2::new(56.0, 78.0),
+                );
+                ui.add_space(6.0);
+
+                let ch = &mut ed.characters[self.selected_char_idx];
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Name:").color(TEXT_SECONDARY));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut ch.name).desired_width(130.0),
+                        );
+                        ui.separator();
+                        ui.label(RichText::new("Level:").color(TEXT_SECONDARY));
+                        ui.add(egui::DragValue::new(&mut ch.level).range(1..=99));
+                        ui.separator();
+                        ui.label(RichText::new("EXP:").color(TEXT_SECONDARY));
+                        ui.add(egui::DragValue::new(&mut ch.exp).range(0..=99_999_999));
+                        ui.separator();
+                        ui.label(RichText::new("Trance:").color(TEXT_SECONDARY));
+                        ui.add(egui::DragValue::new(&mut ch.trance).range(0..=255));
+                        ui.separator();
+                        let mut back_row = ch.row == 0;
+                        if ui.checkbox(&mut back_row, "Back Row").changed() {
+                            ch.row = if back_row { 0 } else { 1 };
+                        }
+                    });
+
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "CharacterId: {}  |  BattleParam Serial: {}  |  MenuPreset: {}  |  Sprite: {}",
+                                ch.slot_no, ch.serial_no, ch.menu_type, sprite_id
+                            ))
+                            .size(11.5)
+                            .color(TEXT_SECONDARY),
+                        );
+                    });
+
+                    ui.horizontal(|ui| {
+                        if ui.button("Max Stats (50/99)").clicked() {
+                            ch.elem_dex = 50;
+                            ch.elem_str = 99;
+                            ch.elem_mgc = 99;
+                            ch.elem_wpr = 50;
+                            ch.basis_dex = 50;
+                            ch.basis_str = 99;
+                            ch.basis_mgc = 99;
+                            ch.basis_wpr = 50;
+                        }
+                        if ui.button("Full HP / MP").clicked() {
+                            ch.cur_hp = ch.max_hp;
+                            ch.cur_mp = ch.max_mp;
+                            ch.status = 0;
+                        }
+                        if ui.button("99 Magic Stones").clicked() {
+                            ch.cur_capa = 99;
+                            ch.max_capa = 99;
+                            ch.basis_capa = 99;
+                            ch.basis_max_capa = 99;
+                        }
+                        if ui.button("Master All AP").clicked() {
+                            for entry in &mut ch.pa_extended {
+                                entry.cur = 999;
+                            }
+                            for ap in &mut ch.pa {
+                                *ap = 255;
+                            }
+                        }
+                    });
+                });
+            });
+        });
+
+        ui.add_space(6.0);
+
+        // Sub-navigation
+        ui.horizontal(|ui| {
+            ui.selectable_value(
+                &mut self.char_sub_tab,
+                CharSubTab::StatsAndEquipment,
+                RichText::new("Parameters & Equipment").strong(),
+            );
+            ui.selectable_value(
+                &mut self.char_sub_tab,
+                CharSubTab::ActiveAbilities,
+                RichText::new("Active Abilities (AP)").strong(),
+            );
+            ui.selectable_value(
+                &mut self.char_sub_tab,
+                CharSubTab::SupportAbilities,
+                RichText::new("Support Abilities (Gems)").strong(),
+            );
+            ui.selectable_value(
+                &mut self.char_sub_tab,
+                CharSubTab::StatusFlags,
+                RichText::new("Status Flags").strong(),
+            );
+        });
+        ui.separator();
+
+        let ch = &mut ed.characters[self.selected_char_idx];
+        match self.char_sub_tab {
+            CharSubTab::StatsAndEquipment => {
+                ui.columns(2, |cols| {
+                    // Left: Attributes & Limits Table
+                    section_frame().show(&mut cols[0], |ui| {
+                        section_header(ui, "PARAMETERS & STAT GROWTH");
+                        egui::Grid::new("char_params_table")
+                            .num_columns(4)
+                            .striped(true)
+                            .spacing([14.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Parameter").color(TEXT_SECONDARY).strong());
+                                ui.label(
+                                    RichText::new("Current / Elem")
+                                        .color(TEXT_SECONDARY)
+                                        .strong(),
+                                );
+                                ui.label(
+                                    RichText::new("Max / Basis").color(TEXT_SECONDARY).strong(),
+                                );
+                                ui.label(
+                                    RichText::new("Base / Bonus").color(TEXT_SECONDARY).strong(),
+                                );
+                                ui.end_row();
+
+                                ui.label(RichText::new("HP").strong());
+                                ui.add(egui::DragValue::new(&mut ch.cur_hp).range(0..=999_999));
+                                ui.add(egui::DragValue::new(&mut ch.max_hp).range(1..=999_999));
+                                ui.add(
+                                    egui::DragValue::new(&mut ch.basis_max_hp)
+                                        .range(1..=999_999)
+                                        .prefix("Base: "),
+                                );
+                                ui.end_row();
+
+                                ui.label(RichText::new("MP").strong());
+                                ui.add(egui::DragValue::new(&mut ch.cur_mp).range(0..=99_999));
+                                ui.add(egui::DragValue::new(&mut ch.max_mp).range(0..=99_999));
+                                ui.add(
+                                    egui::DragValue::new(&mut ch.basis_max_mp)
+                                        .range(0..=99_999)
+                                        .prefix("Base: "),
+                                );
+                                ui.end_row();
+
+                                ui.label(RichText::new("Magic Stones").strong());
+                                ui.add(
+                                    egui::DragValue::new(&mut ch.cur_capa)
+                                        .range(0..=999)
+                                        .prefix("Free: "),
+                                );
+                                ui.add(
+                                    egui::DragValue::new(&mut ch.max_capa)
+                                        .range(0..=999)
+                                        .prefix("Max: "),
+                                );
+                                ui.add(
+                                    egui::DragValue::new(&mut ch.bonus_cap)
+                                        .range(0..=65535)
+                                        .prefix("Bonus: "),
+                                );
+                                ui.end_row();
+
+                                ui.label("Speed (DEX)");
+                                ui.add(egui::DragValue::new(&mut ch.elem_dex).range(1..=255));
+                                ui.add(egui::DragValue::new(&mut ch.basis_dex).range(1..=255));
+                                ui.add(egui::DragValue::new(&mut ch.bonus_dex).range(0..=65535));
+                                ui.end_row();
+
+                                ui.label("Strength (STR)");
+                                ui.add(egui::DragValue::new(&mut ch.elem_str).range(1..=255));
+                                ui.add(egui::DragValue::new(&mut ch.basis_str).range(1..=255));
+                                ui.add(egui::DragValue::new(&mut ch.bonus_str).range(0..=65535));
+                                ui.end_row();
+
+                                ui.label("Magic (MGC)");
+                                ui.add(egui::DragValue::new(&mut ch.elem_mgc).range(1..=255));
+                                ui.add(egui::DragValue::new(&mut ch.basis_mgc).range(1..=255));
+                                ui.add(egui::DragValue::new(&mut ch.bonus_mgc).range(0..=65535));
+                                ui.end_row();
+
+                                ui.label("Spirit (WPR)");
+                                ui.add(egui::DragValue::new(&mut ch.elem_wpr).range(1..=255));
+                                ui.add(egui::DragValue::new(&mut ch.basis_wpr).range(1..=255));
+                                ui.add(egui::DragValue::new(&mut ch.bonus_wpr).range(0..=65535));
+                                ui.end_row();
+                            });
+
+                        ui.add_space(10.0);
+                        section_header(ui, "MEMORIA LIMIT OVERRIDES");
+                        egui::Grid::new("char_limits_table")
+                            .num_columns(4)
+                            .spacing([14.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("Max HP Limit:");
+                                ui.add(
+                                    egui::DragValue::new(&mut ch.max_hp_limit).range(1..=999_999),
+                                );
+                                ui.label("Max MP Limit:");
+                                ui.add(
+                                    egui::DragValue::new(&mut ch.max_mp_limit).range(1..=99_999),
+                                );
+                                ui.end_row();
+
+                                ui.label("Max Damage Limit:");
+                                ui.add(
+                                    egui::DragValue::new(&mut ch.max_damage_limit)
+                                        .range(1..=999_999),
+                                );
+                                ui.label("Max MP Dmg Limit:");
+                                ui.add(
+                                    egui::DragValue::new(&mut ch.max_mp_damage_limit)
+                                        .range(1..=99_999),
+                                );
+                                ui.end_row();
+                            });
+                    });
+
+                    // Right: Equipment Loadout
+                    section_frame().show(&mut cols[1], |ui| {
+                        section_header(ui, "EQUIPMENT SLOTS");
+                        let slot_labels = ["Weapon", "Head", "Wrist", "Body", "Accessory"];
+
+                        egui::Grid::new("char_equip_table")
+                            .num_columns(3)
+                            .striped(true)
+                            .spacing([12.0, 8.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Part").color(TEXT_SECONDARY).strong());
+                                ui.label(
+                                    RichText::new("Equipped Item").color(TEXT_SECONDARY).strong(),
+                                );
+                                ui.label(RichText::new("Item ID").color(TEXT_SECONDARY).strong());
+                                ui.end_row();
+
+                                for eq_idx in 0..5 {
+                                    ui.label(RichText::new(slot_labels[eq_idx]).strong());
+                                    draw_searchable_item_selector(
+                                        ui,
+                                        ("equip_part_popup", ch.slot_no, eq_idx),
+                                        &mut ch.equip[eq_idx],
+                                        &mut self.equip_search[eq_idx],
+                                        &mut self.popup_highlight_idx,
+                                        &self.mod_env,
+                                        Some(eq_idx),
+                                        Some(ch.slot_no),
+                                        &mut self.equip_ignore_restrictions,
+                                        true,
+                                        240.0,
+                                    );
+
+                                    ui.add(
+                                        egui::DragValue::new(&mut ch.equip[eq_idx])
+                                            .range(-1..=99999),
+                                    );
+                                    ui.end_row();
+                                }
+                            });
+                    });
+                });
+            }
+
+            CharSubTab::ActiveAbilities => {
+                section_frame().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Search Ability:");
+                        let r = ui.text_edit_singleline(&mut self.pa_search);
+                        if self.focus_search_requested {
+                            r.request_focus();
+                            self.focus_search_requested = false;
+                        }
+                        if ui.button("Set All AP to 999").clicked() {
+                            for entry in &mut ch.pa_extended {
+                                entry.cur = 999;
+                            }
+                            for ap in &mut ch.pa {
+                                *ap = 255;
+                            }
+                        }
+                        if ui.button("Reset All AP to 0").clicked() {
+                            for entry in &mut ch.pa_extended {
+                                entry.cur = 0;
+                            }
+                            for ap in &mut ch.pa {
+                                *ap = 0;
+                            }
+                        }
+                    });
+                    ui.separator();
+
+                    let q = self.pa_search.to_ascii_lowercase();
+                    if !ch.pa_extended.is_empty() {
+                        let indices: Vec<usize> = ch
+                            .pa_extended
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, e)| {
+                                q.is_empty()
+                                    || self
+                                        .mod_env
+                                        .ability_display_name(&e.id)
+                                        .to_ascii_lowercase()
+                                        .contains(&q)
+                            })
+                            .map(|(i, _)| i)
+                            .collect();
+
+                        let avail_h = ui.available_height().max(200.0);
+                        TableBuilder::new(ui)
+                            .striped(true)
+                            .cell_layout(Layout::left_to_right(Align::Center))
+                            .column(Column::exact(50.0))
+                            .column(Column::exact(260.0))
+                            .column(Column::remainder())
+                            .max_scroll_height(avail_h)
+                            .header(22.0, |mut header| {
+                                header.col(|ui| {
+                                    ui.label(RichText::new("#").color(TEXT_SECONDARY).strong());
+                                });
+                                header.col(|ui| {
+                                    ui.label(
+                                        RichText::new("Ability (ID)")
+                                            .color(TEXT_SECONDARY)
+                                            .strong(),
+                                    );
+                                });
+                                header.col(|ui| {
+                                    ui.label(
+                                        RichText::new("Ability Points (AP)")
+                                            .color(TEXT_SECONDARY)
+                                            .strong(),
+                                    );
+                                });
+                            })
+                            .body(|body| {
+                                body.rows(24.0, indices.len(), |mut row| {
+                                    let idx = indices[row.index()];
+                                    let name = self
+                                        .mod_env
+                                        .ability_display_name(&ch.pa_extended[idx].id);
+                                    row.col(|ui| {
+                                        ui.label(
+                                            RichText::new(format!("{:02}", idx + 1))
+                                                .color(TEXT_SECONDARY),
+                                        );
+                                    });
+                                    row.col(|ui| {
+                                        ui.label(RichText::new(name).strong());
+                                    });
+                                    row.col(|ui| {
+                                        ui.add(
+                                            egui::Slider::new(
+                                                &mut ch.pa_extended[idx].cur,
+                                                0..=999,
+                                            )
+                                            .text("AP"),
+                                        );
+                                    });
+                                });
+                            });
+                    } else {
+                        ScrollArea::vertical().show(ui, |ui| {
+                            for (i, ap) in ch.pa.iter_mut().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.label(format!("Slot {:02}", i + 1));
+                                    ui.add(egui::Slider::new(ap, 0..=255).text("AP"));
+                                });
+                            }
+                        });
+                    }
+                });
+            }
+
+            CharSubTab::SupportAbilities => {
+                section_frame().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Search Support Ability:");
+                        let r = ui.text_edit_singleline(&mut self.sa_search);
+                        if self.focus_search_requested {
+                            r.request_focus();
+                            self.focus_search_requested = false;
+                        }
+                        if ui.button("Enable All").clicked() {
+                            for &sa_id in self.mod_env.support_abilities.keys() {
+                                if !ch.sa_extended.contains(&sa_id) {
+                                    ch.sa_extended.push(sa_id);
+                                }
+                                if (0..64).contains(&sa_id) {
+                                    ch.sa[(sa_id as usize) >> 5] |= 1u32 << (sa_id & 31);
+                                }
+                            }
+                        }
+                        if ui.button("Disable All").clicked() {
+                            ch.sa_extended.clear();
+                            ch.sa = [0, 0];
+                        }
+                    });
+                    ui.separator();
+
+                    let q = self.sa_search.to_ascii_lowercase();
+                    let rows_data: Vec<(i32, String, i32, String)> = self
+                        .mod_env
+                        .support_abilities
+                        .iter()
+                        .filter(|(id, def)| {
+                            q.is_empty()
+                                || format!("SA:{} {}", id, def.name)
+                                    .to_ascii_lowercase()
+                                    .contains(&q)
+                        })
+                        .map(|(&id, def)| {
+                            (id, def.name.clone(), def.gems_count, def.source_mod.clone())
+                        })
+                        .collect();
+
+                    let avail_h = ui.available_height().max(200.0);
+                    TableBuilder::new(ui)
+                        .striped(true)
+                        .cell_layout(Layout::left_to_right(Align::Center))
+                        .column(Column::exact(70.0))
+                        .column(Column::exact(240.0))
+                        .column(Column::exact(80.0))
+                        .column(Column::remainder())
+                        .max_scroll_height(avail_h)
+                        .header(22.0, |mut header| {
+                            header.col(|ui| {
+                                ui.label(RichText::new("Equipped").color(TEXT_SECONDARY).strong());
+                            });
+                            header.col(|ui| {
+                                ui.label(
+                                    RichText::new("Support Ability")
+                                        .color(TEXT_SECONDARY)
+                                        .strong(),
+                                );
+                            });
+                            header.col(|ui| {
+                                ui.label(RichText::new("Gem Cost").color(TEXT_SECONDARY).strong());
+                            });
+                            header.col(|ui| {
+                                ui.label(
+                                    RichText::new("Source Mod").color(TEXT_SECONDARY).strong(),
+                                );
+                            });
+                        })
+                        .body(|body| {
+                            body.rows(24.0, rows_data.len(), |mut row| {
+                                let (sa_id, ref name, gems, ref src_mod) = rows_data[row.index()];
+                                let mut enabled = ch.sa_extended.contains(&sa_id)
+                                    || ((0..64).contains(&sa_id)
+                                        && (ch.sa[(sa_id as usize) >> 5] & (1u32 << (sa_id & 31)))
+                                            != 0);
+                                row.col(|ui| {
+                                    if ui.checkbox(&mut enabled, "").changed() {
+                                        if enabled {
+                                            if !ch.sa_extended.contains(&sa_id) {
+                                                ch.sa_extended.push(sa_id);
+                                            }
+                                            if (0..64).contains(&sa_id) {
+                                                ch.sa[(sa_id as usize) >> 5] |=
+                                                    1u32 << (sa_id & 31);
+                                            }
+                                        } else {
+                                            ch.sa_extended.retain(|&x| x != sa_id);
+                                            if (0..64).contains(&sa_id) {
+                                                ch.sa[(sa_id as usize) >> 5] &=
+                                                    !(1u32 << (sa_id & 31));
+                                            }
+                                        }
+                                    }
+                                });
+                                row.col(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("[SA:{:02}] {}", sa_id, name))
+                                            .strong(),
+                                    );
+                                });
+                                row.col(|ui| {
+                                    ui.label(format!("{} Gems", gems));
+                                });
+                                row.col(|ui| {
+                                    ui.label(RichText::new(src_mod).color(TEXT_SECONDARY));
+                                });
+                            });
+                        });
+                });
+            }
+
+            CharSubTab::StatusFlags => {
+                section_frame().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.button("Clear All Status Flags").clicked() {
+                            ch.status = 0;
+                        }
+                        ui.label(
+                            RichText::new(format!("Raw 64-bit Mask: 0x{:016X}", ch.status))
+                                .color(TEXT_SECONDARY),
+                        );
+                    });
+                    ui.separator();
+
+                    let statuses: &[(u32, &str)] = &[
+                        (0, "Petrify"),
+                        (1, "Venom"),
+                        (2, "Virus"),
+                        (3, "Silence"),
+                        (4, "Darkness"),
+                        (5, "Trouble"),
+                        (6, "Zombie"),
+                        (7, "EasyKill"),
+                        (8, "Death / KO"),
+                        (12, "AlwaysSkip"),
+                        (14, "Heat"),
+                        (15, "Freeze"),
+                        (25, "Confuse"),
+                        (26, "Berserk"),
+                        (27, "Stop"),
+                        (28, "Auto-Life"),
+                        (29, "Trance"),
+                        (30, "Defend"),
+                        (31, "Doom"),
+                    ];
+
+                    egui::Grid::new("status_flags_grid")
+                        .num_columns(4)
+                        .spacing([24.0, 8.0])
+                        .show(ui, |ui| {
+                            for (i, &(bit, label)) in statuses.iter().enumerate() {
+                                let mask = 1u64 << bit;
+                                let mut on = (ch.status & mask) != 0;
+                                if ui
+                                    .checkbox(&mut on, format!("{} (Bit {})", label, bit))
+                                    .changed()
+                                {
+                                    if on {
+                                        ch.status |= mask;
+                                    } else {
+                                        ch.status &= !mask;
+                                    }
+                                }
+                                if (i + 1) % 4 == 0 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
+            }
+        }
+    }
+
+    fn ui_tab_inventory(&mut self, ui: &mut egui::Ui) {
+        let Some(ref mut ed) = self.editor else {
+            return;
+        };
+
+        section_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("REGULAR INVENTORY ({} STACKS)", ed.items.len()))
+                        .color(ACCENT_GOLD)
+                        .strong(),
+                );
+                ui.separator();
+                ui.selectable_value(&mut self.inv_category, InvCategoryFilter::All, "All");
+                ui.selectable_value(
+                    &mut self.inv_category,
+                    InvCategoryFilter::Consumables,
+                    "Items & Gems",
+                );
+                ui.selectable_value(&mut self.inv_category, InvCategoryFilter::Weapons, "Weapons");
+                ui.selectable_value(
+                    &mut self.inv_category,
+                    InvCategoryFilter::ArmorAndGear,
+                    "Armor & Gear",
+                );
+                ui.selectable_value(
+                    &mut self.inv_category,
+                    InvCategoryFilter::Accessories,
+                    "Accessories",
+                );
+
+                ui.separator();
+                ui.label("Search:");
+                let r = ui.add(egui::TextEdit::singleline(&mut self.item_search).desired_width(150.0));
+                if self.focus_search_requested {
+                    r.request_focus();
+                    self.focus_search_requested = false;
+                }
+
+                if ui.button("Set All Owned to x99").clicked() {
+                    for it in &mut ed.items {
+                        it.count = 99;
+                    }
+                }
+                if ui.button("Add Every Item x50").clicked() {
+                    for (&id, _) in &self.mod_env.items {
+                        if id != 255 && id >= 0 && !ed.items.iter().any(|x| x.id == id) {
+                            ed.items.push(ItemRecord { id, count: 50 });
+                        }
+                    }
+                }
+            });
+
+            ui.horizontal(|ui| {
+                ui.label("Add / Update Item:");
+                let mut ignore_none = true;
+                draw_searchable_item_selector(
+                    ui,
+                    "inv_add_item_popup",
+                    &mut self.add_item_id,
+                    &mut self.add_item_search,
+                    &mut self.popup_highlight_idx,
+                    &self.mod_env,
+                    None,
+                    None,
+                    &mut ignore_none,
+                    false,
+                    240.0,
+                );
+                ui.add(
+                    egui::DragValue::new(&mut self.add_item_count)
+                        .range(1..=99)
+                        .prefix("Qty: "),
+                );
+                if ui.button("Add / Set").clicked() {
+                    if let Some(ex) = ed.items.iter_mut().find(|x| x.id == self.add_item_id) {
+                        ex.count = self.add_item_count;
+                    } else {
+                        ed.items.push(ItemRecord {
+                            id: self.add_item_id,
+                            count: self.add_item_count,
+                        });
+                    }
+                }
+            });
+            ui.separator();
+
+            let q = self.item_search.to_ascii_lowercase();
+            let filtered_indices: Vec<usize> = ed
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, it)| {
+                    if let Some(d) = self.mod_env.items.get(&it.id) {
+                        let cat_ok = match self.inv_category {
+                            InvCategoryFilter::All => true,
+                            InvCategoryFilter::Consumables => (d.type_mask & 0b1110_0000) != 0,
+                            InvCategoryFilter::Weapons => d.is_weapon(),
+                            InvCategoryFilter::ArmorAndGear => {
+                                d.is_helmet() || d.is_armlet() || d.is_armor()
+                            }
+                            InvCategoryFilter::Accessories => d.is_accessory(),
+                        };
+                        if !cat_ok {
+                            return false;
+                        }
+                    }
+                    if q.is_empty() {
+                        return true;
+                    }
+                    self.mod_env
+                        .item_name(it.id)
+                        .to_ascii_lowercase()
+                        .contains(&q)
+                })
+                .map(|(i, _)| i)
+                .collect();
+
+            let mut remove_idx = None;
+            let avail_h = ui.available_height().max(240.0);
+
+            TableBuilder::new(ui)
+                .striped(true)
+                .cell_layout(Layout::left_to_right(Align::Center))
+                .column(Column::exact(65.0))
+                .column(Column::exact(250.0))
+                .column(Column::exact(95.0))
+                .column(Column::remainder())
+                .column(Column::exact(65.0))
+                .max_scroll_height(avail_h)
+                .header(22.0, |mut header| {
+                    header.col(|ui| {
+                        ui.label(RichText::new("Item ID").color(TEXT_SECONDARY).strong());
+                    });
+                    header.col(|ui| {
+                        ui.label(RichText::new("Item Name").color(TEXT_SECONDARY).strong());
+                    });
+                    header.col(|ui| {
+                        ui.label(RichText::new("Quantity").color(TEXT_SECONDARY).strong());
+                    });
+                    header.col(|ui| {
+                        ui.label(RichText::new("Source Mod").color(TEXT_SECONDARY).strong());
+                    });
+                    header.col(|ui| {
+                        ui.label(RichText::new("Action").color(TEXT_SECONDARY).strong());
+                    });
+                })
+                .body(|body| {
+                    body.rows(24.0, filtered_indices.len(), |mut row| {
+                        let idx = filtered_indices[row.index()];
+                        let item_id = ed.items[idx].id;
+                        let item_def = self.mod_env.items.get(&item_id);
+                        let item_name = item_def
+                            .map(|d| d.name.clone())
+                            .unwrap_or_else(|| format!("Item #{}", item_id));
+                        let src_mod = item_def
+                            .map(|d| d.source_mod.as_str())
+                            .unwrap_or("Unknown");
+
+                        row.col(|ui| {
+                            ui.label(
+                                RichText::new(format!("{:03}", item_id))
+                                    .color(TEXT_SECONDARY)
+                                    .monospace(),
+                            );
+                        });
+                        row.col(|ui| {
+                            ui.label(RichText::new(item_name).strong());
+                        });
+                        row.col(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut ed.items[idx].count)
+                                    .range(1..=99)
+                                    .prefix("x"),
+                            );
+                        });
+                        row.col(|ui| {
+                            ui.label(RichText::new(src_mod).color(TEXT_SECONDARY));
+                        });
+                        row.col(|ui| {
+                            if ui.small_button("Remove").clicked() {
+                                remove_idx = Some(idx);
+                            }
+                        });
+                    });
+                });
+
+            if let Some(r) = remove_idx {
+                ed.items.remove(r);
+            }
+        });
+    }
+
+    fn ui_tab_key_items(&mut self, ui: &mut egui::Ui) {
+        let Some(ref mut ed) = self.editor else {
+            return;
+        };
+
+        section_frame().show(ui, |ui| {
+            let obtained_count = ed.rare_items.iter().filter(|r| r.obtained).count();
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "KEY / RARE ITEMS ({} OBTAINED)",
+                        obtained_count
+                    ))
+                    .color(ACCENT_GOLD)
+                    .strong(),
+                );
+                ui.separator();
+                ui.label("Search:");
+                let r = ui.add(egui::TextEdit::singleline(&mut self.rare_search).desired_width(180.0));
+                if self.focus_search_requested {
+                    r.request_focus();
+                    self.focus_search_requested = false;
+                }
+                ui.checkbox(&mut self.rare_obtained_only, "Obtained Only");
+                ui.separator();
+                if ui.button("Obtain All Key Items").clicked() {
+                    for &id in self.mod_env.rare_item_names.keys() {
+                        if let Some(r) = ed.rare_items.iter_mut().find(|r| r.id == id) {
+                            r.obtained = true;
+                        } else {
+                            ed.rare_items.push(RareItemRecord {
+                                id,
+                                obtained: true,
+                                used: false,
+                            });
+                        }
+                    }
+                }
+            });
+            ui.separator();
+
+            let mut all_rare: BTreeMap<i32, String> = self.mod_env.rare_item_names.clone();
+            for r in &ed.rare_items {
+                all_rare
+                    .entry(r.id)
+                    .or_insert_with(|| format!("Custom Key Item #{}", r.id));
+            }
+
+            let rq = self.rare_search.to_ascii_lowercase();
+            let rows_list: Vec<(i32, String, String, String)> = all_rare
+                .into_iter()
+                .filter_map(|(id, name)| {
+                    let rec = ed.rare_items.iter().find(|r| r.id == id);
+                    let obtained = rec.map(|r| r.obtained).unwrap_or(false);
+                    let used = rec.map(|r| r.used).unwrap_or(false);
+                    if self.rare_obtained_only && !obtained && !used {
+                        return None;
+                    }
+                    let note = rare_item_canonical_note(id).unwrap_or("").to_string();
+                    let src_mod = self
+                        .mod_env
+                        .rare_item_sources
+                        .get(&id)
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            if id < 64 {
+                                "Base (Vanilla)".to_string()
+                            } else {
+                                "Custom / Save Data".to_string()
+                            }
+                        });
+                    if !rq.is_empty()
+                        && !name.to_ascii_lowercase().contains(&rq)
+                        && !note.to_ascii_lowercase().contains(&rq)
+                        && !src_mod.to_ascii_lowercase().contains(&rq)
+                    {
+                        return None;
+                    }
+                    Some((id, name, note, src_mod))
+                })
+                .collect();
+
+            let avail_h = ui.available_height().max(240.0);
+            TableBuilder::new(ui)
+                .striped(true)
+                .cell_layout(Layout::left_to_right(Align::Center))
+                .column(Column::exact(55.0))
+                .column(Column::exact(210.0))
+                .column(Column::exact(220.0))
+                .column(Column::exact(180.0))
+                .column(Column::exact(95.0))
+                .column(Column::remainder())
+                .max_scroll_height(avail_h)
+                .header(22.0, |mut header| {
+                    header.col(|ui| {
+                        ui.label(RichText::new("ID").color(TEXT_SECONDARY).strong());
+                    });
+                    header.col(|ui| {
+                        ui.label(RichText::new("Key Item Name").color(TEXT_SECONDARY).strong());
+                    });
+                    header.col(|ui| {
+                        ui.label(
+                            RichText::new("Disambiguation / Variant")
+                                .color(TEXT_SECONDARY)
+                                .strong(),
+                        );
+                    });
+                    header.col(|ui| {
+                        ui.label(RichText::new("Source Mod").color(TEXT_SECONDARY).strong());
+                    });
+                    header.col(|ui| {
+                        ui.label(RichText::new("Obtained").color(TEXT_SECONDARY).strong());
+                    });
+                    header.col(|ui| {
+                        ui.label(RichText::new("Used Flag").color(TEXT_SECONDARY).strong());
+                    });
+                })
+                .body(|body| {
+                    body.rows(24.0, rows_list.len(), |mut row| {
+                        let (id, ref name, ref note, ref src_mod) = rows_list[row.index()];
+                        let mut obtained = false;
+                        let mut used = false;
+                        if let Some(r) = ed.rare_items.iter().find(|r| r.id == id) {
+                            obtained = r.obtained;
+                            used = r.used;
+                        }
+
+                        row.col(|ui| {
+                            ui.label(
+                                RichText::new(format!("{:03}", id))
+                                    .color(TEXT_SECONDARY)
+                                    .monospace(),
+                            );
+                        });
+                        row.col(|ui| {
+                            ui.label(
+                                RichText::new(name)
+                                    .color(if obtained {
+                                        TEXT_PRIMARY
+                                    } else {
+                                        TEXT_SECONDARY
+                                    })
+                                    .strong(),
+                            );
+                        });
+                        row.col(|ui| {
+                            ui.label(RichText::new(note).color(TEXT_SECONDARY));
+                        });
+                        row.col(|ui| {
+                            let is_modded = !src_mod.starts_with("Base ");
+                            ui.label(
+                                RichText::new(src_mod).color(if is_modded {
+                                    ACCENT_BLUE
+                                } else {
+                                    TEXT_SECONDARY
+                                }),
+                            );
+                        });
+                        let mut changed = false;
+                        row.col(|ui| {
+                            if ui.checkbox(&mut obtained, "Obtained").changed() {
+                                changed = true;
+                            }
+                        });
+                        row.col(|ui| {
+                            if ui.checkbox(&mut used, "Used").changed() {
+                                changed = true;
+                            }
+                        });
+
+                        if changed {
+                            if let Some(r) = ed.rare_items.iter_mut().find(|r| r.id == id) {
+                                r.obtained = obtained;
+                                r.used = used;
+                            } else {
+                                ed.rare_items.push(RareItemRecord { id, obtained, used });
+                            }
+                        }
+                    });
+                });
+        });
+    }
+
+    fn ui_tab_tetra_master(&mut self, ui: &mut egui::Ui) {
+        let Some(ref mut ed) = self.editor else {
+            return;
+        };
+
+        // 1. MEMORIA [TetraMaster] RULESET & ENGINE OPTIONS
+        let mut save_ini_clicked = false;
+        let mut run_auto_discard = false;
+        section_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("MEMORIA [TetraMaster] ENGINE RULESET & OPTIONS")
+                        .color(ACCENT_GOLD)
+                        .strong(),
+                );
+                let active_mode_badge = match self.mod_env.tetra_master_config.triple_triad {
+                    1 => ("ACTIVE: TETRA TRIAD (Hybrid 4-Way + Arrows)", ACCENT_BLUE),
+                    2 => ("ACTIVE: TRIPLE TRIAD (FF8 Ruleset)", ACCENT_GREEN),
+                    _ => ("ACTIVE: TETRA MASTER (Classic FFIX)", ACCENT_GOLD),
+                };
+                Frame::none()
+                    .fill(BG_SURFACE)
+                    .stroke(Stroke::new(1.0, active_mode_badge.1))
+                    .rounding(2.0)
+                    .inner_margin(Margin::symmetric(6.0, 2.0))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(active_mode_badge.0)
+                                .size(11.0)
+                                .color(active_mode_badge.1)
+                                .strong(),
+                        );
+                    });
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Save Rules to Memoria.ini")
+                                    .color(Color32::WHITE)
+                                    .strong(),
+                            )
+                            .fill(Color32::from_rgb(38, 92, 148)),
+                        )
+                        .on_hover_text(
+                            "Writes [TetraMaster] settings (TripleTriad, ReduceRandom, EasyWin, MaxCardCount, and Auto-Discard thresholds) directly to Memoria.ini in your game folder.",
+                        )
+                        .clicked()
+                    {
+                        save_ini_clicked = true;
+                    }
+                });
+            });
+            ui.separator();
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Card Game Mode (TripleTriad):").color(TEXT_SECONDARY));
+                egui::ComboBox::from_id_salt("tm_cfg_mode_combo")
+                    .selected_text(match self.mod_env.tetra_master_config.triple_triad {
+                        1 => "1: Tetra Triad (Hybrid 4-Way + Arrows)",
+                        2 => "2: Triple Triad (FF8 Ruleset)",
+                        _ => "0: Tetra Master (Classic FFIX)",
+                    })
+                    .width(235.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut self.mod_env.tetra_master_config.triple_triad,
+                            0,
+                            "0: Tetra Master (Classic FFIX)",
+                        );
+                        ui.selectable_value(
+                            &mut self.mod_env.tetra_master_config.triple_triad,
+                            1,
+                            "1: Tetra Triad (Hybrid 4-Way + Arrows)",
+                        );
+                        ui.selectable_value(
+                            &mut self.mod_env.tetra_master_config.triple_triad,
+                            2,
+                            "2: Triple Triad (FF8 Ruleset)",
+                        );
+                    });
+
+                ui.separator();
+                ui.label(RichText::new("RNG (ReduceRandom):").color(TEXT_SECONDARY));
+                egui::ComboBox::from_id_salt("tm_cfg_rng_combo")
+                    .selected_text(match self.mod_env.tetra_master_config.reduce_random {
+                        1 => "1: Reduced Randomness",
+                        2 => "2: Deterministic (No RNG)",
+                        _ => "0: Classic FFIX RNG",
+                    })
+                    .width(175.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut self.mod_env.tetra_master_config.reduce_random,
+                            0,
+                            "0: Classic FFIX RNG",
+                        );
+                        ui.selectable_value(
+                            &mut self.mod_env.tetra_master_config.reduce_random,
+                            1,
+                            "1: Reduced Randomness",
+                        );
+                        ui.selectable_value(
+                            &mut self.mod_env.tetra_master_config.reduce_random,
+                            2,
+                            "2: Deterministic (No RNG)",
+                        );
+                    });
+
+                ui.separator();
+                ui.checkbox(
+                    &mut self.mod_env.tetra_master_config.easy_win,
+                    "EasyWin (Instant Victory)",
+                );
+
+                ui.separator();
+                ui.label(RichText::new("MaxCardCount:").color(TEXT_SECONDARY));
+                ui.add(
+                    egui::DragValue::new(&mut self.mod_env.tetra_master_config.max_card_count)
+                        .range(100..=10000)
+                        .speed(10.0),
+                );
+            });
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Auto-Discard Rules:").color(TEXT_SECONDARY));
+                ui.checkbox(
+                    &mut self.mod_env.tetra_master_config.discard_auto_button,
+                    "DiscardAutoButton",
+                );
+                ui.checkbox(
+                    &mut self.mod_env.tetra_master_config.discard_flexible_cards,
+                    "Discard X-Type",
+                );
+                ui.checkbox(
+                    &mut self.mod_env.tetra_master_config.discard_assault_cards,
+                    "Discard A-Type",
+                );
+                ui.separator();
+                ui.label(RichText::new("MinDeck:").color(TEXT_SECONDARY));
+                ui.add(
+                    egui::DragValue::new(
+                        &mut self.mod_env.tetra_master_config.discard_min_deck_size,
+                    )
+                    .range(5..=1000),
+                );
+                ui.label(RichText::new("KeepSameType:").color(TEXT_SECONDARY));
+                ui.add(
+                    egui::DragValue::new(
+                        &mut self.mod_env.tetra_master_config.discard_keep_same_type,
+                    )
+                    .range(0..=99),
+                );
+                ui.label(RichText::new("KeepSameArrow:").color(TEXT_SECONDARY));
+                ui.add(
+                    egui::DragValue::new(
+                        &mut self.mod_env.tetra_master_config.discard_keep_same_arrow,
+                    )
+                    .range(0..=99),
+                );
+                ui.label(RichText::new("MaxSum:").color(TEXT_SECONDARY));
+                ui.add(
+                    egui::DragValue::new(&mut self.mod_env.tetra_master_config.discard_max_sum)
+                        .range(0..=765),
+                );
+            });
+        });
+
+        ui.add_space(4.0);
+
+        // Compute Collector Points & Collector Level (matching QuadMistDatabase.cs lines 185-244)
+        let mut unique_ids = std::collections::HashSet::new();
+        let mut unique_arrows = std::collections::HashSet::new();
+        let mut type_pts: i32 = 0;
+        for c in &ed.cards {
+            if (0..100).contains(&c.id) {
+                unique_ids.insert(c.id);
+            }
+            unique_arrows.insert(c.arrow);
+            type_pts += match c.card_type {
+                2 => 1,
+                3 => 2,
+                _ => 0,
+            };
+        }
+        let id_pts = (unique_ids.len() as i32) * 10;
+        let arrow_pts = (unique_arrows.len() as i32) * 5;
+        let collector_points = id_pts + arrow_pts + type_pts;
+        const LEVEL_THRESHOLDS: [i32; 32] = [
+            0, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1250, 1300, 1320, 1330, 1340,
+            1350, 1360, 1370, 1380, 1390, 1400, 1420, 1470, 1510, 1550, 1600, 1650, 1680, 1690,
+            1698, 1700,
+        ];
+        let mut collector_level = 31;
+        for (lvl, &thresh) in LEVEL_THRESHOLDS.iter().enumerate().skip(1) {
+            if collector_points < thresh {
+                collector_level = (lvl - 1) as i32;
+                break;
+            }
+        }
+
+        // 2. COLLECTOR STATS & DECK ACTIONS
+        let mut action_msg: Option<String> = None;
+        section_frame().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let header_title = match self.mod_env.tetra_master_config.triple_triad {
+                    1 => "TETRA TRIAD DECK",
+                    2 => "TRIPLE TRIAD DECK",
+                    _ => "TETRA MASTER DECK",
+                };
+                ui.label(
+                    RichText::new(format!(
+                        "{} ({} / {} CARDS)",
+                        header_title,
+                        ed.cards.len(),
+                        self.mod_env.tetra_master_config.max_card_count
+                    ))
+                    .color(ACCENT_GOLD)
+                    .strong(),
+                );
+                ui.separator();
+                ui.label(
+                    RichText::new(format!(
+                        "Collector Points: {} pts (Lv. {} / 31)",
+                        collector_points, collector_level
+                    ))
+                    .color(ACCENT_GREEN)
+                    .strong(),
+                )
+                .on_hover_text(format!(
+                    "Card IDs: {}x10 = {} pts\nUnique Arrow Masks: {}x5 = {} pts\nCard Class Bonus (X=+1, A=+2): {} pts\nTotal: {} / 1700 pts",
+                    unique_ids.len(),
+                    id_pts,
+                    unique_arrows.len(),
+                    arrow_pts,
+                    type_pts,
+                    collector_points
+                ));
+                ui.separator();
+                ui.label(
+                    RichText::new(format!(
+                        "Unique IDs: {}/100 | Arrow Patterns: {}/256",
+                        unique_ids.len(),
+                        unique_arrows.len()
+                    ))
+                    .color(TEXT_SECONDARY),
+                );
+                ui.separator();
+                ui.label("Wins:");
+                ui.add(egui::DragValue::new(&mut ed.quadmist_win).range(0..=9999));
+                ui.label("Losses:");
+                ui.add(egui::DragValue::new(&mut ed.quadmist_lose).range(0..=9999));
+                ui.label("Draws:");
+                ui.add(egui::DragValue::new(&mut ed.quadmist_draw).range(0..=9999));
+            });
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Filter:");
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut self.card_search).desired_width(150.0),
+                );
+                if self.focus_search_requested {
+                    r.request_focus();
+                    self.focus_search_requested = false;
+                }
+                ui.separator();
+
+                if ui.button("Max All Cards (X-Type / 8 Arrows)").clicked() {
+                    for c in &mut ed.cards {
+                        c.atk = 255;
+                        c.card_type = 2;
+                        c.pdef = 255;
+                        c.mdef = 255;
+                        c.arrow = 255;
+                    }
+                    action_msg = Some("Maximized all cards in deck to X-Type with 8 arrows.".into());
+                }
+                if ui.button("Max All Cards (A-Type / Assault)").clicked() {
+                    for c in &mut ed.cards {
+                        c.atk = 255;
+                        c.card_type = 3;
+                        c.pdef = 255;
+                        c.mdef = 255;
+                        c.arrow = 255;
+                    }
+                    action_msg =
+                        Some("Maximized all cards in deck to A-Type (Assault) with 8 arrows (+2 Collector pts each).".into());
+                }
+                if ui
+                    .button("Complete All 100 Cards (1x Each)")
+                    .on_hover_text(
+                        "Ensures your deck contains at least one of every card ID (00..99) with maxed stats and 8 arrows.",
+                    )
+                    .clicked()
+                {
+                    let max_cap =
+                        (self.mod_env.tetra_master_config.max_card_count as usize).max(100);
+                    let mut added = 0usize;
+                    for id in 0..100i32 {
+                        if !ed.cards.iter().any(|c| c.id == id) && ed.cards.len() < max_cap {
+                            ed.cards.push(CardRecord {
+                                id,
+                                side: 0,
+                                atk: 255,
+                                card_type: 3,
+                                pdef: 255,
+                                mdef: 255,
+                                cpoint: 0,
+                                arrow: 255,
+                            });
+                            added += 1;
+                        }
+                    }
+                    action_msg = Some(format!(
+                        "Completed all 100 unique cards (added {} missing cards).",
+                        added
+                    ));
+                }
+                if ui
+                    .button("Run Memoria Auto-Discard")
+                    .on_hover_text(
+                        "Discards duplicate/weak cards according to the [TetraMaster] Auto-Discard rules above.",
+                    )
+                    .clicked()
+                {
+                    run_auto_discard = true;
+                }
+                if ui.button("Add Card").clicked() {
+                    ed.cards.push(CardRecord {
+                        id: 0,
+                        side: 0,
+                        atk: 255,
+                        card_type: 2,
+                        pdef: 255,
+                        mdef: 255,
+                        cpoint: 0,
+                        arrow: 255,
+                    });
+                }
+            });
+            ui.separator();
+
+            let cq = self.card_search.to_ascii_lowercase();
+            let indices: Vec<usize> = ed
+                .cards
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| {
+                    if cq.is_empty() {
+                        return true;
+                    }
+                    let name_match = self
+                        .mod_env
+                        .card_name(c.id)
+                        .to_ascii_lowercase()
+                        .contains(&cq);
+                    let tt_match = self
+                        .mod_env
+                        .triple_triad_cards
+                        .get(&(c.id as i32))
+                        .map(|tt| {
+                            tt.icon.to_ascii_lowercase().contains(&cq)
+                                || tt.display_code().to_ascii_lowercase().contains(&cq)
+                        })
+                        .unwrap_or(false);
+                    name_match || tt_match || format!("[{:02}]", c.id).contains(&cq)
+                })
+                .map(|(i, _)| i)
+                .collect();
+
+            let mut remove_card = None;
+            let mut duplicate_card: Option<CardRecord> = None;
+            let avail_h = ui.available_height().max(220.0);
+            let active_mode = self.mod_env.tetra_master_config.triple_triad;
+
+            if active_mode == 2 {
+                // =========================================================================
+                // MODE 2: TRIPLE TRIAD (FF8 RULESET) — Honors Memoria.ini TripleTriad = 2
+                // =========================================================================
+                TableBuilder::new(ui)
+                    .id_salt("table_triple_triad_mode2")
+                    .striped(true)
+                    .cell_layout(Layout::left_to_right(Align::Center))
+                    .column(Column::exact(45.0))
+                    .column(Column::exact(205.0))
+                    .column(Column::exact(75.0))
+                    .column(Column::exact(72.0))
+                    .column(Column::exact(72.0))
+                    .column(Column::exact(72.0))
+                    .column(Column::exact(72.0))
+                    .column(Column::exact(115.0))
+                    .column(Column::exact(165.0))
+                    .column(Column::remainder())
+                    .max_scroll_height(avail_h)
+                    .header(22.0, |mut header| {
+                        header.col(|ui| {
+                            ui.label(RichText::new("#").color(TEXT_SECONDARY).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("Card Name").color(TEXT_SECONDARY).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("TT Code").color(ACCENT_GREEN).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("Up (Top)").color(ACCENT_BLUE).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("Right").color(ACCENT_BLUE).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("Down").color(ACCENT_BLUE).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("Left").color(ACCENT_BLUE).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("Category").color(TEXT_SECONDARY).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("Source Mod").color(TEXT_SECONDARY).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("Actions").color(TEXT_SECONDARY).strong());
+                        });
+                    })
+                    .body(|body| {
+                        body.rows(25.0, indices.len(), |mut row| {
+                            let idx = indices[row.index()];
+                            let c = &mut ed.cards[idx];
+                            let cname = self.mod_env.card_name(c.id);
+                            let tt_def = self.mod_env.triple_triad_cards.get(&c.id);
+
+                            row.col(|ui| {
+                                ui.label(
+                                    RichText::new(format!("{:03}", idx + 1)).color(TEXT_SECONDARY),
+                                );
+                            });
+                            row.col(|ui| {
+                                egui::ComboBox::from_id_salt(("tt2_card_id", idx))
+                                    .selected_text(format!("[{:02}] {}", c.id, cname))
+                                    .width(190.0)
+                                    .show_ui(ui, |ui| {
+                                        for id in 0..100 {
+                                            ui.selectable_value(
+                                                &mut c.id,
+                                                id,
+                                                format!("[{:02}] {}", id, self.mod_env.card_name(id)),
+                                            );
+                                        }
+                                    });
+                            });
+                            row.col(|ui| {
+                                if let Some(tt) = tt_def {
+                                    ui.label(
+                                        RichText::new(tt.display_code())
+                                            .color(ACCENT_GREEN)
+                                            .strong()
+                                            .monospace(),
+                                    );
+                                } else {
+                                    ui.label(RichText::new("—").color(TEXT_SECONDARY));
+                                }
+                            });
+                            row.col(|ui| {
+                                if let Some(tt) = tt_def {
+                                    ui.label(
+                                        RichText::new(format!("{:X} ({})", tt.atk, tt.atk))
+                                            .color(TEXT_PRIMARY)
+                                            .monospace()
+                                            .strong(),
+                                    );
+                                } else {
+                                    ui.label("—");
+                                }
+                            });
+                            row.col(|ui| {
+                                if let Some(tt) = tt_def {
+                                    ui.label(
+                                        RichText::new(format!("{:X} ({})", tt.mdef, tt.mdef))
+                                            .color(TEXT_PRIMARY)
+                                            .monospace()
+                                            .strong(),
+                                    );
+                                } else {
+                                    ui.label("—");
+                                }
+                            });
+                            row.col(|ui| {
+                                if let Some(tt) = tt_def {
+                                    ui.label(
+                                        RichText::new(format!("{:X} ({})", tt.matk, tt.matk))
+                                            .color(TEXT_PRIMARY)
+                                            .monospace()
+                                            .strong(),
+                                    );
+                                } else {
+                                    ui.label("—");
+                                }
+                            });
+                            row.col(|ui| {
+                                if let Some(tt) = tt_def {
+                                    ui.label(
+                                        RichText::new(format!("{:X} ({})", tt.pdef, tt.pdef))
+                                            .color(TEXT_PRIMARY)
+                                            .monospace()
+                                            .strong(),
+                                    );
+                                } else {
+                                    ui.label("—");
+                                }
+                            });
+                            row.col(|ui| {
+                                if let Some(tt) = tt_def {
+                                    let label = if let Some(rk) = tt.rank {
+                                        format!("{} (R{})", tt.icon, rk)
+                                    } else {
+                                        tt.icon.clone()
+                                    };
+                                    ui.label(RichText::new(label).color(ACCENT_GOLD));
+                                } else {
+                                    ui.label("—");
+                                }
+                            });
+                            row.col(|ui| {
+                                if let Some(tt) = tt_def {
+                                    ui.label(
+                                        RichText::new(&tt.source_mod)
+                                            .size(11.0)
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                } else {
+                                    ui.label("—");
+                                }
+                            });
+                            row.col(|ui| {
+                                if ui.small_button("+1 Copy").clicked() {
+                                    duplicate_card = Some(c.clone());
+                                }
+                                if ui.small_button("Remove").clicked() {
+                                    remove_card = Some(idx);
+                                }
+                            });
+                        });
+                    });
+            } else if active_mode == 1 {
+                // =========================================================================
+                // MODE 1: TETRA TRIAD (HYBRID 4-WAY + 8-DIR ARROWS) — TripleTriad = 1
+                // =========================================================================
+                TableBuilder::new(ui)
+                    .id_salt("table_tetra_triad_mode1")
+                    .striped(true)
+                    .cell_layout(Layout::left_to_right(Align::Center))
+                    .column(Column::exact(45.0))
+                    .column(Column::exact(195.0))
+                    .column(Column::exact(68.0))
+                    .column(Column::exact(190.0))
+                    .column(Column::exact(105.0))
+                    .column(Column::remainder())
+                    .max_scroll_height(avail_h)
+                    .header(22.0, |mut header| {
+                        header.col(|ui| {
+                            ui.label(RichText::new("#").color(TEXT_SECONDARY).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("Card Name").color(TEXT_SECONDARY).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("TT Code").color(ACCENT_BLUE).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(
+                                RichText::new("4-Way Values (U / R / D / L)")
+                                    .color(ACCENT_BLUE)
+                                    .strong(),
+                            );
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("Category").color(TEXT_SECONDARY).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(
+                                RichText::new("8-Direction Arrows (Mask & Toggles)")
+                                    .color(TEXT_SECONDARY)
+                                    .strong(),
+                            );
+                        });
+                    })
+                    .body(|body| {
+                        body.rows(25.0, indices.len(), |mut row| {
+                            let idx = indices[row.index()];
+                            let c = &mut ed.cards[idx];
+                            let cname = self.mod_env.card_name(c.id);
+                            let tt_def = self.mod_env.triple_triad_cards.get(&c.id);
+
+                            row.col(|ui| {
+                                ui.label(
+                                    RichText::new(format!("{:03}", idx + 1)).color(TEXT_SECONDARY),
+                                );
+                            });
+                            row.col(|ui| {
+                                egui::ComboBox::from_id_salt(("tt1_card_id", idx))
+                                    .selected_text(format!("[{:02}] {}", c.id, cname))
+                                    .width(180.0)
+                                    .show_ui(ui, |ui| {
+                                        for id in 0..100 {
+                                            ui.selectable_value(
+                                                &mut c.id,
+                                                id,
+                                                format!("[{:02}] {}", id, self.mod_env.card_name(id)),
+                                            );
+                                        }
+                                    });
+                            });
+                            row.col(|ui| {
+                                if let Some(tt) = tt_def {
+                                    ui.label(
+                                        RichText::new(tt.display_code())
+                                            .color(ACCENT_BLUE)
+                                            .strong()
+                                            .monospace(),
+                                    );
+                                } else {
+                                    ui.label("—");
+                                }
+                            });
+                            row.col(|ui| {
+                                if let Some(tt) = tt_def {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "U:{:X}  R:{:X}  D:{:X}  L:{:X}",
+                                            tt.atk, tt.mdef, tt.matk, tt.pdef
+                                        ))
+                                        .color(TEXT_PRIMARY)
+                                        .monospace()
+                                        .strong(),
+                                    );
+                                } else {
+                                    ui.label("—");
+                                }
+                            });
+                            row.col(|ui| {
+                                if let Some(tt) = tt_def {
+                                    ui.label(RichText::new(&tt.icon).color(ACCENT_GOLD));
+                                } else {
+                                    ui.label("—");
+                                }
+                            });
+                            row.col(|ui| {
+                                ui.add(egui::DragValue::new(&mut c.arrow).range(0..=255));
+                                let dirs: [(u8, &str); 8] = [
+                                    (0, "N"),
+                                    (1, "NE"),
+                                    (2, "E"),
+                                    (3, "SE"),
+                                    (4, "S"),
+                                    (5, "SW"),
+                                    (6, "W"),
+                                    (7, "NW"),
+                                ];
+                                for (bit, d_lbl) in dirs {
+                                    let mask = 1u8 << bit;
+                                    let on = (c.arrow & mask) != 0;
+                                    if ui
+                                        .selectable_label(
+                                            on,
+                                            RichText::new(d_lbl).size(10.0).monospace(),
+                                        )
+                                        .on_hover_text(format!("Toggle {} arrow (bit {})", d_lbl, bit))
+                                        .clicked()
+                                    {
+                                        c.arrow ^= mask;
+                                    }
+                                }
+                                if ui.small_button("Remove").clicked() {
+                                    remove_card = Some(idx);
+                                }
+                            });
+                        });
+                    });
+            } else {
+                // =========================================================================
+                // MODE 0: CLASSIC TETRA MASTER (FFIX RULESET) — TripleTriad = 0
+                // =========================================================================
+                TableBuilder::new(ui)
+                    .id_salt("table_tetra_master_mode0")
+                    .striped(true)
+                    .cell_layout(Layout::left_to_right(Align::Center))
+                    .column(Column::exact(45.0))
+                    .column(Column::exact(195.0))
+                    .column(Column::exact(70.0))
+                    .column(Column::exact(70.0))
+                    .column(Column::exact(120.0))
+                    .column(Column::exact(70.0))
+                    .column(Column::exact(70.0))
+                    .column(Column::remainder())
+                    .max_scroll_height(avail_h)
+                    .header(22.0, |mut header| {
+                        header.col(|ui| {
+                            ui.label(RichText::new("#").color(TEXT_SECONDARY).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("Card Name").color(TEXT_SECONDARY).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("TM Code").color(TEXT_SECONDARY).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("Attack").color(TEXT_SECONDARY).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("TM Class").color(TEXT_SECONDARY).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("P-Def").color(TEXT_SECONDARY).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(RichText::new("M-Def").color(TEXT_SECONDARY).strong());
+                        });
+                        header.col(|ui| {
+                            ui.label(
+                                RichText::new("Arrows (8-Dir Mask & Toggles)")
+                                    .color(TEXT_SECONDARY)
+                                    .strong(),
+                            );
+                        });
+                    })
+                    .body(|body| {
+                        body.rows(25.0, indices.len(), |mut row| {
+                            let idx = indices[row.index()];
+                            let c = &mut ed.cards[idx];
+                            let cname = self.mod_env.card_name(c.id);
+                            let type_ch = match c.card_type {
+                                0 => 'P',
+                                1 => 'M',
+                                2 => 'X',
+                                _ => 'A',
+                            };
+                            let tm_code = format!(
+                                "{:X}{}{:X}{:X}",
+                                c.atk >> 4,
+                                type_ch,
+                                c.pdef >> 4,
+                                c.mdef >> 4
+                            );
+
+                            row.col(|ui| {
+                                ui.label(
+                                    RichText::new(format!("{:03}", idx + 1)).color(TEXT_SECONDARY),
+                                );
+                            });
+                            row.col(|ui| {
+                                egui::ComboBox::from_id_salt(("tm_card_id", idx))
+                                    .selected_text(format!("[{:02}] {}", c.id, cname))
+                                    .width(180.0)
+                                    .show_ui(ui, |ui| {
+                                        for id in 0..100 {
+                                            ui.selectable_value(
+                                                &mut c.id,
+                                                id,
+                                                format!("[{:02}] {}", id, self.mod_env.card_name(id)),
+                                            );
+                                        }
+                                    });
+                            });
+                            row.col(|ui| {
+                                ui.label(
+                                    RichText::new(tm_code)
+                                        .color(ACCENT_GOLD)
+                                        .strong()
+                                        .monospace(),
+                                );
+                            });
+                            row.col(|ui| {
+                                ui.add(egui::DragValue::new(&mut c.atk).range(0..=255));
+                            });
+                            row.col(|ui| {
+                                egui::ComboBox::from_id_salt(("tm_card_type", idx))
+                                    .selected_text(match c.card_type {
+                                        0 => "P (Physical)",
+                                        1 => "M (Magic)",
+                                        2 => "X (Flexible)",
+                                        _ => "A (Assault)",
+                                    })
+                                    .width(110.0)
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut c.card_type, 0, "P (Physical)");
+                                        ui.selectable_value(&mut c.card_type, 1, "M (Magic)");
+                                        ui.selectable_value(&mut c.card_type, 2, "X (Flexible)");
+                                        ui.selectable_value(&mut c.card_type, 3, "A (Assault)");
+                                    });
+                            });
+                            row.col(|ui| {
+                                ui.add(egui::DragValue::new(&mut c.pdef).range(0..=255));
+                            });
+                            row.col(|ui| {
+                                ui.add(egui::DragValue::new(&mut c.mdef).range(0..=255));
+                            });
+                            row.col(|ui| {
+                                ui.add(egui::DragValue::new(&mut c.arrow).range(0..=255));
+                                let dirs: [(u8, &str); 8] = [
+                                    (0, "N"),
+                                    (1, "NE"),
+                                    (2, "E"),
+                                    (3, "SE"),
+                                    (4, "S"),
+                                    (5, "SW"),
+                                    (6, "W"),
+                                    (7, "NW"),
+                                ];
+                                for (bit, d_lbl) in dirs {
+                                    let mask = 1u8 << bit;
+                                    let on = (c.arrow & mask) != 0;
+                                    if ui
+                                        .selectable_label(
+                                            on,
+                                            RichText::new(d_lbl).size(10.0).monospace(),
+                                        )
+                                        .on_hover_text(format!("Toggle {} arrow (bit {})", d_lbl, bit))
+                                        .clicked()
+                                    {
+                                        c.arrow ^= mask;
+                                    }
+                                }
+                                if ui.small_button("Remove").clicked() {
+                                    remove_card = Some(idx);
+                                }
+                            });
+                        });
+                    });
+            }
+
+            if let Some(dup) = duplicate_card {
+                ed.cards.push(dup);
+            }
+            if let Some(r) = remove_card {
+                ed.cards.remove(r);
+            }
+        });
+
+        if run_auto_discard {
+            let cfg = &self.mod_env.tetra_master_config;
+            let min_deck = cfg.discard_min_deck_size.max(0) as usize;
+            let before_len = ed.cards.len();
+            if before_len > min_deck {
+                // Sort cards so stronger cards are preserved per ID
+                let mut keep_counts: HashMap<i32, i32> = HashMap::new();
+                let mut indices_by_strength: Vec<usize> = (0..ed.cards.len()).collect();
+                indices_by_strength.sort_by(|&a, &b| {
+                    let ca = &ed.cards[a];
+                    let cb = &ed.cards[b];
+                    let score_a = ((ca.atk as i32 + ca.pdef as i32 + ca.mdef as i32)
+                        * if ca.card_type >= 2 { 3 } else { 2 })
+                        + (ca.arrow.count_ones() as i32 * 20);
+                    let score_b = ((cb.atk as i32 + cb.pdef as i32 + cb.mdef as i32)
+                        * if cb.card_type >= 2 { 3 } else { 2 })
+                        + (cb.arrow.count_ones() as i32 * 20);
+                    score_b.cmp(&score_a)
+                });
+                let mut discard_set = std::collections::HashSet::new();
+                for &idx in &indices_by_strength {
+                    let c = &ed.cards[idx];
+                    let entry = keep_counts.entry(c.id).or_insert(0);
+                    *entry += 1;
+                    let can_discard = !cfg.discard_exclusions.contains(&(c.id as i32 + 1))
+                        && !(c.card_type == 3 && !cfg.discard_assault_cards)
+                        && !(c.card_type == 2 && !cfg.discard_flexible_cards)
+                        && (c.atk as i32 <= cfg.discard_max_attack)
+                        && (c.pdef as i32 <= cfg.discard_max_pdef)
+                        && (c.mdef as i32 <= cfg.discard_max_mdef)
+                        && ((c.atk as i32 + c.pdef as i32 + c.mdef as i32) < cfg.discard_max_sum);
+                    if *entry > cfg.discard_keep_same_type && can_discard {
+                        if before_len - discard_set.len() > min_deck {
+                            discard_set.insert(idx);
+                        }
+                    }
+                }
+                if !discard_set.is_empty() {
+                    let mut i = 0;
+                    ed.cards.retain(|_| {
+                        let keep = !discard_set.contains(&i);
+                        i += 1;
+                        keep
+                    });
+                }
+                let removed = before_len - ed.cards.len();
+                self.status_message = format!(
+                    "Auto-Discard finished: removed {} weak/duplicate cards ({} remaining).",
+                    removed,
+                    ed.cards.len()
+                );
+                self.status_is_error = false;
+            } else {
+                self.status_message = format!(
+                    "Deck has {} cards (<= DiscardMinDeckSize {}); no cards discarded.",
+                    before_len, min_deck
+                );
+                self.status_is_error = false;
+            }
+        }
+
+        if let Some(msg) = action_msg {
+            self.status_message = msg;
+            self.status_is_error = false;
+        }
+
+        if save_ini_clicked {
+            match self.mod_env.save_tetra_master_config_to_ini() {
+                Ok(ini_path) => {
+                    self.status_message = format!(
+                        "Saved [TetraMaster] rules (TripleTriad={}, MaxCardCount={}) to {}",
+                        self.mod_env.tetra_master_config.triple_triad,
+                        self.mod_env.tetra_master_config.max_card_count,
+                        ini_path.display()
+                    );
+                    self.status_is_error = false;
+                }
+                Err(e) => {
+                    self.status_message = format!("Failed to save Memoria.ini: {}", e);
+                    self.status_is_error = true;
+                }
+            }
+        }
+    }
+
+    fn ui_tab_world_state(&mut self, ui: &mut egui::Ui) {
+        let Some(ref mut ed) = self.editor else {
+            return;
+        };
+
+        ui.columns(2, |cols| {
+            section_frame().show(&mut cols[0], |ui| {
+                section_header(ui, "WORLD COUNTERS & PROGRESSION");
+                egui::Grid::new("world_counters_table")
+                    .num_columns(2)
+                    .striped(true)
+                    .spacing([18.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label("Party Gil:");
+                        ui.add(egui::DragValue::new(&mut ed.gil).range(0..=99_999_999));
+                        ui.end_row();
+
+                        ui.label("Playtime (Seconds):");
+                        ui.add(
+                            egui::DragValue::new(&mut ed.play_time_secs)
+                                .range(0.0..=3_599_999.0)
+                                .speed(10.0),
+                        );
+                        ui.end_row();
+
+                        ui.label("Frogs Caught (Quina Frog Drop):");
+                        ui.add(egui::DragValue::new(&mut ed.frog_no).range(0..=32767));
+                        ui.end_row();
+
+                        ui.label("Successful Steals (Zidane Thievery):");
+                        ui.add(egui::DragValue::new(&mut ed.steal_no).range(0..=32767));
+                        ui.end_row();
+
+                        ui.label("Party Escapes:");
+                        ui.add(egui::DragValue::new(&mut ed.escape_no).range(0..=65535));
+                        ui.end_row();
+
+                        ui.label("Steps Taken:");
+                        ui.add(egui::DragValue::new(&mut ed.step_count).range(0..=99_999_999));
+                        ui.end_row();
+                    });
+            });
+
+            section_frame().show(&mut cols[1], |ui| {
+                section_header(ui, "ENEMY CATEGORY KILLS");
+                egui::Grid::new("category_kills_table")
+                    .num_columns(2)
+                    .striped(true)
+                    .spacing([18.0, 8.0])
+                    .show(ui, |ui| {
+                        let kill_labels = [
+                            "Humanoid Kills:",
+                            "Beast Kills:",
+                            "Devil Kills:",
+                            "Dragon Kills (Freya Dragon's Crest):",
+                            "Undead Kills:",
+                            "Stone Kills:",
+                            "Soul Kills:",
+                            "Flight Kills:",
+                        ];
+                        for (i, lbl) in kill_labels.iter().enumerate() {
+                            ui.label(*lbl);
+                            ui.add(
+                                egui::DragValue::new(&mut ed.category_kills[i]).range(0..=32767),
+                            );
+                            ui.end_row();
+                        }
+                    });
+            });
+        });
+    }
+
+    fn ui_tab_active_mods(&mut self, ui: &mut egui::Ui) {
+        if self.mod_env.mod_packages.is_empty() {
+            section_frame().show(ui, |ui| {
+                ui.label(
+                    RichText::new("No active mods found in Memoria.ini.")
+                        .size(14.0)
+                        .color(TEXT_SECONDARY),
+                );
+            });
+            return;
+        }
+
+        if self.selected_mod_idx >= self.mod_env.mod_packages.len() {
+            self.selected_mod_idx = 0;
+        }
+
+        // Top Environment Summary Banner
+        section_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("MEMORIA MOD ENVIRONMENT SUMMARY")
+                            .size(11.5)
+                            .color(ACCENT_GOLD)
+                            .strong(),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "Game Root: {}  |  Active Portrait Atlas: {}",
+                            self.mod_env
+                                .game_root
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "Unknown".into()),
+                            self.mod_env
+                                .portrait_atlas_path
+                                .as_ref()
+                                .and_then(|p| {
+                                    self.mod_env
+                                        .game_root
+                                        .as_ref()
+                                        .and_then(|r| p.strip_prefix(r).ok())
+                                })
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "Default".into())
+                        ))
+                        .size(11.5)
+                        .color(TEXT_SECONDARY),
+                    );
+                });
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(ref root) = self.mod_env.game_root {
+                        let ini_path = root.join("Memoria.ini");
+                        if ui.button("Open Memoria.ini").clicked() && ini_path.exists() {
+                            let _ = std::process::Command::new("notepad").arg(&ini_path).spawn();
+                        }
+                        if ui.button("Open Game Folder").clicked() {
+                            let _ = std::process::Command::new("explorer").arg(root).spawn();
+                        }
+                    }
+                });
+            });
+        });
+
+        ui.add_space(8.0);
+
+        let pkg = self.mod_env.mod_packages[self.selected_mod_idx].clone();
+
+        // Selected Mod Package Header Card (with Preview Image if present)
+        section_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if let Some(tex) = self.mod_preview_textures.get(&pkg.folder_id) {
+                    Frame::none()
+                        .fill(BG_INPUT)
+                        .stroke(Stroke::new(1.0_f32, BORDER_COLOR))
+                        .rounding(2.0)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Image::new(tex).fit_to_exact_size(Vec2::new(180.0, 102.0)),
+                            );
+                        });
+                    ui.add_space(8.0);
+                }
+
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("#{:02}", pkg.priority_rank))
+                                .size(15.0)
+                                .color(ACCENT_GOLD)
+                                .monospace()
+                                .strong(),
+                        );
+                        ui.label(
+                            RichText::new(&pkg.display_name)
+                                .size(17.0)
+                                .color(TEXT_PRIMARY)
+                                .strong(),
+                        );
+                        Frame::none()
+                            .fill(Color32::from_rgb(24, 42, 68))
+                            .stroke(Stroke::new(1.0_f32, ACCENT_BLUE))
+                            .rounding(2.0)
+                            .inner_margin(Margin::symmetric(6.0, 2.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(format!("v{}", pkg.version))
+                                        .size(11.0)
+                                        .color(ACCENT_BLUE)
+                                        .strong(),
+                                );
+                            });
+                        Frame::none()
+                            .fill(Color32::from_rgb(48, 38, 22))
+                            .stroke(Stroke::new(1.0_f32, ACCENT_GOLD))
+                            .rounding(2.0)
+                            .inner_margin(Margin::symmetric(6.0, 2.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(&pkg.category)
+                                        .size(11.0)
+                                        .color(ACCENT_GOLD)
+                                        .strong(),
+                                );
+                            });
+                    });
+
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "Author: {}   |   Folder: {}\\{}   |   Release Date: {}",
+                            pkg.author,
+                            self.mod_env
+                                .game_root
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_default(),
+                            pkg.folder_id,
+                            if pkg.release_date.is_empty() {
+                                "—"
+                            } else {
+                                &pkg.release_date
+                            }
+                        ))
+                        .size(11.5)
+                        .color(TEXT_SECONDARY),
+                    );
+
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if let Some(ref root) = self.mod_env.game_root {
+                            let mod_dir = root.join(&pkg.folder_id);
+                            if ui.button("Open Mod Folder in Explorer").clicked()
+                                && mod_dir.exists()
+                            {
+                                let _ = std::process::Command::new("explorer")
+                                    .arg(&mod_dir)
+                                    .spawn();
+                            }
+                        }
+                        if !pkg.website.is_empty() && ui.button("Open Mod Webpage").clicked() {
+                            let _ = std::process::Command::new("cmd")
+                                .args(["/C", "start", "", &pkg.website])
+                                .spawn();
+                        }
+
+                        ui.separator();
+                        ui.label(
+                            RichText::new(format!(
+                                "Active Sub-Mods: {}   |   Contributed Items: {}   |   Abilities: {}   |   Characters: {}",
+                                pkg.active_submods.len(),
+                                pkg.contributed_items,
+                                pkg.contributed_abilities,
+                                pkg.contributed_characters
+                            ))
+                            .size(11.5)
+                            .color(ACCENT_GREEN)
+                            .strong(),
+                        );
+                    });
+                });
+            });
+        });
+
+        ui.add_space(6.0);
+
+        // Sub-navigation for the selected Mod Package
+        ui.horizontal(|ui| {
+            ui.selectable_value(
+                &mut self.mod_inspector_tab,
+                ModInspectorTab::SubMods,
+                RichText::new(format!(
+                    "Enabled Sub-Mods & Options ({})",
+                    pkg.active_submods.len()
+                ))
+                .strong(),
+            );
+            ui.selectable_value(
+                &mut self.mod_inspector_tab,
+                ModInspectorTab::ContributedData,
+                RichText::new(format!(
+                    "Injected Game Assets ({})",
+                    pkg.contributed_items + pkg.contributed_abilities + pkg.contributed_characters
+                ))
+                .strong(),
+            );
+            ui.selectable_value(
+                &mut self.mod_inspector_tab,
+                ModInspectorTab::DescriptionAndNotes,
+                RichText::new("Description & Patch Notes").strong(),
+            );
+        });
+        ui.separator();
+
+        match self.mod_inspector_tab {
+            ModInspectorTab::SubMods => {
+                section_frame().show(ui, |ui| {
+                    section_header(
+                        ui,
+                        &format!(
+                            "ACTIVE SUB-MODS & FEATURES FOR {}",
+                            pkg.display_name.to_uppercase()
+                        ),
+                    );
+                    if pkg.active_submods.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "This mod package is active via its base root folder (no separate sub-mod folders enabled).",
+                            )
+                            .color(TEXT_SECONDARY),
+                        );
+                    } else {
+                        let avail_h = ui.available_height().max(220.0);
+                        TableBuilder::new(ui)
+                            .striped(true)
+                            .cell_layout(Layout::left_to_right(Align::Center))
+                            .column(Column::exact(65.0))
+                            .column(Column::exact(220.0))
+                            .column(Column::exact(230.0))
+                            .column(Column::remainder())
+                            .max_scroll_height(avail_h)
+                            .header(22.0, |mut header| {
+                                header.col(|ui| {
+                                    ui.label(
+                                        RichText::new("Load #").color(TEXT_SECONDARY).strong(),
+                                    );
+                                });
+                                header.col(|ui| {
+                                    ui.label(
+                                        RichText::new("Feature / Option Name")
+                                            .color(TEXT_SECONDARY)
+                                            .strong(),
+                                    );
+                                });
+                                header.col(|ui| {
+                                    ui.label(
+                                        RichText::new("Sub-Folder Path")
+                                            .color(TEXT_SECONDARY)
+                                            .strong(),
+                                    );
+                                });
+                                header.col(|ui| {
+                                    ui.label(
+                                        RichText::new("Feature Description")
+                                            .color(TEXT_SECONDARY)
+                                            .strong(),
+                                    );
+                                });
+                            })
+                            .body(|body| {
+                                body.rows(24.0, pkg.active_submods.len(), |mut row| {
+                                    let sub = &pkg.active_submods[row.index()];
+                                    row.col(|ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "#{:02}",
+                                                sub.global_priority_index
+                                            ))
+                                            .color(ACCENT_GOLD)
+                                            .monospace()
+                                            .strong(),
+                                        );
+                                    });
+                                    row.col(|ui| {
+                                        ui.label(
+                                            RichText::new(&sub.name).color(TEXT_PRIMARY).strong(),
+                                        );
+                                    });
+                                    row.col(|ui| {
+                                        ui.label(
+                                            RichText::new(&sub.sub_path)
+                                                .color(ACCENT_BLUE)
+                                                .monospace(),
+                                        );
+                                    });
+                                    row.col(|ui| {
+                                        ui.label(
+                                            RichText::new(if sub.description.is_empty() {
+                                                "—"
+                                            } else {
+                                                &sub.description
+                                            })
+                                            .color(TEXT_SECONDARY),
+                                        );
+                                    });
+                                });
+                            });
+                    }
+                });
+            }
+
+            ModInspectorTab::ContributedData => {
+                section_frame().show(ui, |ui| {
+                    section_header(
+                        ui,
+                        &format!(
+                            "GAME ASSETS OVERRIDDEN OR ADDED BY {}",
+                            pkg.display_name.to_uppercase()
+                        ),
+                    );
+                    let prefix = format!("{}/", pkg.folder_id);
+                    let mut asset_rows: Vec<(&str, String, String, String)> = Vec::new();
+
+                    for (&id, ch) in &self.mod_env.character_params {
+                        if ch.source_mod == pkg.folder_id || ch.source_mod.starts_with(&prefix) {
+                            asset_rows.push((
+                                "Character",
+                                format!("Char ID {:02}", id),
+                                ch.display_name.clone(),
+                                ch.source_mod.clone(),
+                            ));
+                        }
+                    }
+                    for (&id, sa) in &self.mod_env.support_abilities {
+                        if sa.source_mod == pkg.folder_id || sa.source_mod.starts_with(&prefix) {
+                            asset_rows.push((
+                                "Support Ability",
+                                format!("SA:{:02} ({} Gems)", id, sa.gems_count),
+                                sa.name.clone(),
+                                sa.source_mod.clone(),
+                            ));
+                        }
+                    }
+                    for (&id, it) in &self.mod_env.items {
+                        if it.source_mod == pkg.folder_id || it.source_mod.starts_with(&prefix) {
+                            asset_rows.push((
+                                "Item / Gear",
+                                format!("Item #{:03}", id),
+                                it.name.clone(),
+                                it.source_mod.clone(),
+                            ));
+                        }
+                    }
+
+                    if asset_rows.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "This mod primarily modifies UI textures, sounds, shaders, or scripts rather than CSV item/character tables.",
+                            )
+                            .color(TEXT_SECONDARY),
+                        );
+                    } else {
+                        let avail_h = ui.available_height().max(220.0);
+                        TableBuilder::new(ui)
+                            .striped(true)
+                            .cell_layout(Layout::left_to_right(Align::Center))
+                            .column(Column::exact(120.0))
+                            .column(Column::exact(130.0))
+                            .column(Column::exact(240.0))
+                            .column(Column::remainder())
+                            .max_scroll_height(avail_h)
+                            .header(22.0, |mut header| {
+                                header.col(|ui| {
+                                    ui.label(
+                                        RichText::new("Asset Type").color(TEXT_SECONDARY).strong(),
+                                    );
+                                });
+                                header.col(|ui| {
+                                    ui.label(
+                                        RichText::new("Record ID").color(TEXT_SECONDARY).strong(),
+                                    );
+                                });
+                                header.col(|ui| {
+                                    ui.label(RichText::new("Name").color(TEXT_SECONDARY).strong());
+                                });
+                                header.col(|ui| {
+                                    ui.label(
+                                        RichText::new("Source Layer")
+                                            .color(TEXT_SECONDARY)
+                                            .strong(),
+                                    );
+                                });
+                            })
+                            .body(|body| {
+                                body.rows(24.0, asset_rows.len(), |mut row| {
+                                    let (kind, ref rec_id, ref name, ref layer) =
+                                        asset_rows[row.index()];
+                                    row.col(|ui| {
+                                        ui.label(RichText::new(kind).color(ACCENT_GOLD).strong());
+                                    });
+                                    row.col(|ui| {
+                                        ui.label(
+                                            RichText::new(rec_id)
+                                                .color(TEXT_SECONDARY)
+                                                .monospace(),
+                                        );
+                                    });
+                                    row.col(|ui| {
+                                        ui.label(RichText::new(name).color(TEXT_PRIMARY).strong());
+                                    });
+                                    row.col(|ui| {
+                                        ui.label(RichText::new(layer).color(ACCENT_BLUE));
+                                    });
+                                });
+                            });
+                    }
+                });
+            }
+
+            ModInspectorTab::DescriptionAndNotes => {
+                ui.columns(2, |cols| {
+                    section_frame().show(&mut cols[0], |ui| {
+                        section_header(ui, "MOD DESCRIPTION");
+                        ScrollArea::vertical()
+                            .id_salt("mod_desc_scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(if pkg.description.is_empty() {
+                                        "No description provided in ModDescription.xml."
+                                    } else {
+                                        &pkg.description
+                                    })
+                                    .size(12.5)
+                                    .color(TEXT_PRIMARY),
+                                );
+                            });
+                    });
+
+                    section_frame().show(&mut cols[1], |ui| {
+                        section_header(ui, "PATCH NOTES & CHANGELOG");
+                        ScrollArea::vertical()
+                            .id_salt("mod_notes_scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(if pkg.patch_notes.is_empty() {
+                                        "No patch notes listed in ModDescription.xml."
+                                    } else {
+                                        &pkg.patch_notes
+                                    })
+                                    .size(12.0)
+                                    .color(TEXT_SECONDARY),
+                                );
+                            });
+                    });
+                });
+            }
+        }
+    }
+}
+
+fn load_window_icon() -> egui::IconData {
+    let icon_bytes = include_bytes!("../assets/icon.png");
+    let image = image::load_from_memory(icon_bytes)
+        .expect("Failed to decode embedded Memorycard icon.png")
+        .resize_exact(256, 256, image::imageops::FilterType::Lanczos3)
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    egui::IconData {
+        rgba: image.into_raw(),
+        width,
+        height,
+    }
+}
+
+fn main() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("KupoRecords — Final Fantasy IX Save Editor")
+            .with_inner_size([1360.0, 860.0])
+            .with_min_inner_size([1080.0, 680.0])
+            .with_icon(std::sync::Arc::new(load_window_icon())),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "KupoRecords",
+        options,
+        Box::new(|cc| Ok(Box::new(KupoApp::new(cc)))),
+    )
+}
