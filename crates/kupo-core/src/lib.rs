@@ -179,4 +179,133 @@ mod tests {
         let portraits = env.load_cropped_portraits().unwrap();
         assert!(!portraits.is_empty());
     }
+
+    #[test]
+    fn test_active_and_support_abilities_parsing_and_mapping() {
+        use crate::mod_scanner::parse_ability_code;
+
+        // 1. Verify code parsing
+        let (is_sa, aa_id, raw_aa) = parse_ability_code("AA:101");
+        assert!(!is_sa);
+        assert_eq!(aa_id, 101);
+        assert_eq!(raw_aa, 101);
+
+        let (is_sa, sa_id, raw_sa) = parse_ability_code("SA:11");
+        assert!(is_sa);
+        assert_eq!(sa_id, 11);
+        assert_eq!(raw_sa, 203);
+
+        // 2. Scan mod environment
+        let env = ModEnvironment::scan(
+            Some(PathBuf::from(SAMPLE_GAME_ROOT)),
+            Some(PathBuf::from(SAMPLE_MEMORIA_REPO)),
+        );
+
+        // Support abilities loaded from AbilityGems.csv & SA_Name.mes
+        assert!(!env.support_abilities.is_empty());
+        let long_reach = env.support_abilities.get(&11).expect("SA:11 Long Reach missing");
+        println!(
+            "Loaded SA:11: Name='{}', Gems={}, Source='{}'",
+            long_reach.name, long_reach.gems_count, long_reach.source_mod
+        );
+        assert_eq!(long_reach.name, "Long Reach");
+        assert!(long_reach.gems_count > 0);
+
+        // Character learnable abilities loaded from Data/Characters/Abilities/Zidane.csv
+        let zidane_opt = env.character_learnable_abilities.get("zidane");
+        assert!(zidane_opt.is_some(), "Zidane learnable abilities missing");
+        let zidane_abils = zidane_opt.unwrap();
+        assert!(!zidane_abils.is_empty());
+
+        // Check Flee (AA:101, max AP 40)
+        let flee = zidane_abils
+            .iter()
+            .find(|a| a.raw_code == "AA:101")
+            .expect("AA:101 Flee missing");
+        assert!(!flee.is_support);
+        assert_eq!(flee.ability_id, 101);
+        assert_eq!(flee.max_ap, 40);
+        assert_eq!(flee.name, "Flee");
+
+        // Check Long Reach (SA:11, max AP 170)
+        let lr = zidane_abils
+            .iter()
+            .find(|a| a.raw_code == "SA:11")
+            .expect("SA:11 Long Reach missing");
+        assert!(lr.is_support);
+        assert_eq!(lr.ability_id, 11);
+        assert_eq!(lr.max_ap, 170);
+        assert_eq!(lr.name, "Long Reach");
+        assert_eq!(lr.gems, long_reach.gems_count);
+
+        // Check CharacterRecord methods
+        let mut test_char = crate::model::CharacterRecord {
+            name: "Zidane".to_string(),
+            category: 0,
+            level: 50,
+            exp: 100000,
+            cur_hp: 3000,
+            cur_mp: 200,
+            cur_at: 0,
+            cur_at_coef: 0,
+            cur_capa: 35,
+            max_hp: 3000,
+            max_mp: 200,
+            max_at: 0,
+            max_at_coef: 0,
+            max_capa: 45,
+            trance: 0,
+            wep_bone: 0,
+            elem_dex: 30,
+            elem_str: 60,
+            elem_mgc: 40,
+            elem_wpr: 30,
+            p_def: 20,
+            p_ev: 10,
+            m_def: 15,
+            m_ev: 5,
+            basis_max_hp: 3000,
+            basis_max_mp: 200,
+            basis_dex: 30,
+            basis_str: 60,
+            basis_mgc: 40,
+            basis_wpr: 30,
+            slot_no: 0,
+            serial_no: 0,
+            row: 0,
+            win_pose: 0,
+            party: 0,
+            menu_type: 0,
+            sub_replaced: false,
+            status: 0,
+            equip: [255; 5],
+            bonus_dex: 0,
+            bonus_str: 0,
+            bonus_mgc: 0,
+            bonus_wpr: 0,
+            bonus_cap: 0,
+            pa: vec![0; 48],
+            pa_extended: Vec::new(),
+            sa: [0, 0],
+            sa_extended: Vec::new(),
+            max_hp_limit: 9999,
+            max_mp_limit: 999,
+            max_damage_limit: 9999,
+            max_mp_damage_limit: 999,
+            basis_capa: 35,
+            basis_max_capa: 45,
+        };
+
+        // Flee is row 0 in Zidane.csv
+        assert_eq!(test_char.get_ability_ap(0, "AA:101", 101), 0);
+        test_char.set_ability_ap(0, "AA:101", 101, 40);
+        assert_eq!(test_char.get_ability_ap(0, "AA:101", 101), 40);
+
+        // Long Reach equip test
+        assert!(!test_char.is_sa_equipped(11));
+        test_char.set_sa_equipped(11, true);
+        assert!(test_char.is_sa_equipped(11));
+        test_char.set_sa_equipped(11, false);
+        assert!(!test_char.is_sa_equipped(11));
+    }
 }

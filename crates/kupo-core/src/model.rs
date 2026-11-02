@@ -78,6 +78,75 @@ pub struct CharacterRecord {
     pub basis_max_capa: u32,
 }
 
+impl CharacterRecord {
+    /// Gets current AP for an ability by CSV line index, raw code ("AA:101"), or raw ID.
+    pub fn get_ability_ap(&self, csv_index: usize, raw_code: &str, raw_id: i32) -> i32 {
+        if let Some(entry) = self.pa_extended.iter().find(|e| {
+            e.id == raw_code || e.id == raw_id.to_string()
+        }) {
+            return entry.cur;
+        }
+        self.pa.get(csv_index).copied().unwrap_or(0)
+    }
+
+    /// Sets current AP for an ability by CSV line index, raw code ("AA:101"), or raw ID.
+    pub fn set_ability_ap(&mut self, csv_index: usize, raw_code: &str, raw_id: i32, ap: i32) {
+        if self.pa.len() <= csv_index {
+            self.pa.resize(csv_index + 1, 0);
+        }
+        self.pa[csv_index] = ap;
+
+        if !self.pa_extended.is_empty() {
+            if let Some(entry) = self.pa_extended.iter_mut().find(|e| {
+                e.id == raw_code || e.id == raw_id.to_string()
+            }) {
+                entry.cur = ap;
+            } else {
+                self.pa_extended.push(ExtendedPaEntry {
+                    id: raw_code.to_string(),
+                    cur: ap,
+                });
+            }
+        }
+    }
+
+    /// Checks if a Support Ability is currently equipped.
+    pub fn is_sa_equipped(&self, sa_id: i32) -> bool {
+        if (0..64).contains(&sa_id) {
+            let word = (sa_id / 32) as usize;
+            let bit = sa_id % 32;
+            (self.sa[word] & (1u32 << bit)) != 0
+        } else {
+            self.sa_extended.contains(&sa_id)
+        }
+    }
+
+    /// Sets whether a Support Ability is equipped.
+    pub fn set_sa_equipped(&mut self, sa_id: i32, equipped: bool) {
+        if (0..64).contains(&sa_id) {
+            let word = (sa_id / 32) as usize;
+            let bit = sa_id % 32;
+            if equipped {
+                self.sa[word] |= 1u32 << bit;
+                if !self.sa_extended.contains(&sa_id) {
+                    self.sa_extended.push(sa_id);
+                }
+            } else {
+                self.sa[word] &= !(1u32 << bit);
+                self.sa_extended.retain(|&id| id != sa_id);
+            }
+        } else {
+            if equipped {
+                if !self.sa_extended.contains(&sa_id) {
+                    self.sa_extended.push(sa_id);
+                }
+            } else {
+                self.sa_extended.retain(|&id| id != sa_id);
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemRecord {
     pub id: i32,
@@ -1283,6 +1352,14 @@ impl SaveSlotEditor {
                 for (i, &v) in ch.pa.iter().enumerate().take(pa_arr.len()) {
                     pa_arr[i].set_scalar_preserving_tag(v.to_string());
                 }
+            }
+        }
+        if let Some(sa_arr) = pnode.get_mut("sa").and_then(|n| n.as_array_mut()) {
+            if let Some(s0) = sa_arr.get_mut(0) {
+                s0.set_scalar_preserving_tag(ch.sa[0].to_string());
+            }
+            if let Some(s1) = sa_arr.get_mut(1) {
+                s1.set_scalar_preserving_tag(ch.sa[1].to_string());
             }
         }
         if pnode.get("sa_extended").is_some() {

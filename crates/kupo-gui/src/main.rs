@@ -31,6 +31,8 @@ const TEXT_SECONDARY: Color32 = Color32::from_rgb(156, 164, 178);
 const ACCENT_BLUE: Color32 = Color32::from_rgb(88, 154, 236);
 const ACCENT_GOLD: Color32 = Color32::from_rgb(218, 182, 96);
 const ACCENT_GREEN: Color32 = Color32::from_rgb(92, 198, 128);
+const ACCENT_ORANGE: Color32 = Color32::from_rgb(230, 150, 60);
+const ACCENT_CYAN: Color32 = Color32::from_rgb(80, 210, 220);
 
 const SCENARIO_PRESETS: &[(u16, &str)] = &[
     (0, "00000 — Alexandria: Prima Vista Opening / Play Rehearsal"),
@@ -146,6 +148,9 @@ struct KupoApp {
     focus_search_requested: bool,
     pa_search: String,
     sa_search: String,
+    sa_show_all: bool,
+    sa_allow_unlearned: bool,
+    sa_auto_sync_stones: bool,
     card_search: String,
     ate_search: String,
     ate_disc_filter: u8,
@@ -208,6 +213,9 @@ impl KupoApp {
             focus_search_requested: false,
             pa_search: String::new(),
             sa_search: String::new(),
+            sa_show_all: false,
+            sa_allow_unlearned: false,
+            sa_auto_sync_stones: true,
             card_search: String::new(),
             ate_search: String::new(),
             ate_disc_filter: 0,
@@ -2398,6 +2406,10 @@ impl KupoApp {
         }
         let ch_slot_no = ed.characters[self.selected_char_idx].slot_no;
         let ch_serial_no = ed.characters[self.selected_char_idx].serial_no;
+        let learnable_abilities = self
+            .mod_env
+            .get_character_learnable_abilities(&ed.characters[self.selected_char_idx])
+            .cloned();
         let sprite_id = self
             .mod_env
             .avatar_sprite_for_character(ch_slot_no, ch_serial_no);
@@ -2472,11 +2484,17 @@ impl KupoApp {
                             ch.basis_max_capa = 99;
                         }
                         if ui.button("Master All AP").clicked() {
-                            for entry in &mut ch.pa_extended {
-                                entry.cur = 999;
-                            }
-                            for ap in &mut ch.pa {
-                                *ap = 255;
+                            if let Some(ref list) = learnable_abilities {
+                                for (idx, def) in list.iter().enumerate() {
+                                    ch.set_ability_ap(idx, &def.raw_code, def.raw_id, def.max_ap as i32);
+                                }
+                            } else {
+                                for entry in &mut ch.pa_extended {
+                                    entry.cur = 999;
+                                }
+                                for ap in &mut ch.pa {
+                                    *ap = 255;
+                                }
                             }
                         }
                     });
@@ -2676,45 +2694,93 @@ impl KupoApp {
 
             CharSubTab::ActiveAbilities => {
                 section_frame().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("Search Ability:");
-                        let r = ui.text_edit_singleline(&mut self.pa_search);
-                        if self.focus_search_requested {
-                            r.request_focus();
-                            self.focus_search_requested = false;
-                        }
-                        if ui.button("Set All AP to 999").clicked() {
-                            for entry in &mut ch.pa_extended {
-                                entry.cur = 999;
-                            }
-                            for ap in &mut ch.pa {
-                                *ap = 255;
-                            }
-                        }
-                        if ui.button("Reset All AP to 0").clicked() {
-                            for entry in &mut ch.pa_extended {
-                                entry.cur = 0;
-                            }
-                            for ap in &mut ch.pa {
-                                *ap = 0;
-                            }
-                        }
-                    });
-                    ui.separator();
-
-                    let q = self.pa_search.to_ascii_lowercase();
-                    if !ch.pa_extended.is_empty() {
-                        let indices: Vec<usize> = ch
-                            .pa_extended
+                    if let Some(ref abilities) = learnable_abilities {
+                        let active_items: Vec<(usize, &kupo_core::mod_scanner::LearnableAbilityDef)> = abilities
                             .iter()
                             .enumerate()
-                            .filter(|(_, e)| {
+                            .filter(|(_, a)| !a.is_support)
+                            .collect();
+
+                        let mastered_count = active_items
+                            .iter()
+                            .filter(|(idx, def)| {
+                                let cur = ch.get_ability_ap(*idx, &def.raw_code, def.raw_id);
+                                def.max_ap == 0 || cur >= def.max_ap as i32
+                            })
+                            .count();
+                        let total_active = active_items.len();
+                        let percent = if total_active > 0 {
+                            (mastered_count * 100) / total_active
+                        } else {
+                            100
+                        };
+
+                        let src_label = active_items
+                            .first()
+                            .map(|(_, a)| a.source_mod.as_str())
+                            .unwrap_or("Data/Characters/Abilities");
+
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Search:").color(TEXT_SECONDARY));
+                            let r = ui.add(
+                                egui::TextEdit::singleline(&mut self.pa_search)
+                                    .hint_text("Filter by name or AA:ID...")
+                                    .desired_width(180.0),
+                            );
+                            if self.focus_search_requested {
+                                r.request_focus();
+                                self.focus_search_requested = false;
+                            }
+                            if !self.pa_search.is_empty() && ui.small_button("✕").clicked() {
+                                self.pa_search.clear();
+                            }
+
+                            ui.separator();
+                            let badge_col = if mastered_count == total_active {
+                                ACCENT_GREEN
+                            } else {
+                                ACCENT_GOLD
+                            };
+                            ui.label(
+                                RichText::new(format!(
+                                    "Mastered: {} / {} ({}%)",
+                                    mastered_count, total_active, percent
+                                ))
+                                .color(badge_col)
+                                .strong(),
+                            );
+
+                            ui.separator();
+                            if ui.button(RichText::new("⭐ Master All Active").strong()).clicked() {
+                                for (idx, def) in &active_items {
+                                    ch.set_ability_ap(*idx, &def.raw_code, def.raw_id, def.max_ap as i32);
+                                }
+                            }
+                            if ui.button("↺ Reset All").clicked() {
+                                for (idx, def) in &active_items {
+                                    ch.set_ability_ap(*idx, &def.raw_code, def.raw_id, 0);
+                                }
+                            }
+
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new(format!("Source: {}", src_label))
+                                        .size(11.0)
+                                        .color(TEXT_SECONDARY),
+                                );
+                            });
+                        });
+                        ui.separator();
+
+                        let q = self.pa_search.to_ascii_lowercase();
+                        let filtered_indices: Vec<usize> = active_items
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, (_, def))| {
                                 q.is_empty()
-                                    || self
-                                        .mod_env
-                                        .ability_display_name(&e.id)
-                                        .to_ascii_lowercase()
-                                        .contains(&q)
+                                    || def.name.to_ascii_lowercase().contains(&q)
+                                    || def.raw_code.to_ascii_lowercase().contains(&q)
+                                    || def.ability_id.to_string().contains(&q)
                             })
                             .map(|(i, _)| i)
                             .collect();
@@ -2723,56 +2789,127 @@ impl KupoApp {
                         TableBuilder::new(ui)
                             .striped(true)
                             .cell_layout(Layout::left_to_right(Align::Center))
-                            .column(Column::exact(50.0))
-                            .column(Column::exact(260.0))
+                            .column(Column::exact(42.0))
+                            .column(Column::exact(75.0))
+                            .column(Column::exact(200.0))
+                            .column(Column::exact(135.0))
                             .column(Column::remainder())
+                            .column(Column::exact(120.0))
                             .max_scroll_height(avail_h)
-                            .header(22.0, |mut header| {
+                            .header(24.0, |mut header| {
                                 header.col(|ui| {
                                     ui.label(RichText::new("#").color(TEXT_SECONDARY).strong());
                                 });
                                 header.col(|ui| {
+                                    ui.label(RichText::new("Code").color(TEXT_SECONDARY).strong());
+                                });
+                                header.col(|ui| {
                                     ui.label(
-                                        RichText::new("Ability (ID)")
+                                        RichText::new("Active Ability")
+                                            .color(TEXT_SECONDARY)
+                                            .strong(),
+                                    );
+                                });
+                                header.col(|ui| {
+                                    ui.label(RichText::new("Status").color(TEXT_SECONDARY).strong());
+                                });
+                                header.col(|ui| {
+                                    ui.label(
+                                        RichText::new("AP Progress & Adjust")
                                             .color(TEXT_SECONDARY)
                                             .strong(),
                                     );
                                 });
                                 header.col(|ui| {
                                     ui.label(
-                                        RichText::new("Ability Points (AP)")
+                                        RichText::new("Quick Action")
                                             .color(TEXT_SECONDARY)
                                             .strong(),
                                     );
                                 });
                             })
                             .body(|body| {
-                                body.rows(24.0, indices.len(), |mut row| {
-                                    let idx = indices[row.index()];
-                                    let name = self
-                                        .mod_env
-                                        .ability_display_name(&ch.pa_extended[idx].id);
+                                body.rows(26.0, filtered_indices.len(), |mut row| {
+                                    let item_idx = filtered_indices[row.index()];
+                                    let (csv_idx, def) = active_items[item_idx];
+                                    let cur_ap = ch.get_ability_ap(csv_idx, &def.raw_code, def.raw_id);
+                                    let max_ap = def.max_ap as i32;
+                                    let is_mastered = max_ap == 0 || cur_ap >= max_ap;
+
                                     row.col(|ui| {
                                         ui.label(
-                                            RichText::new(format!("{:02}", idx + 1))
+                                            RichText::new(format!("{:02}", csv_idx + 1))
                                                 .color(TEXT_SECONDARY),
                                         );
                                     });
                                     row.col(|ui| {
-                                        ui.label(RichText::new(name).strong());
+                                        ui.label(
+                                            RichText::new(&def.raw_code)
+                                                .color(ACCENT_BLUE)
+                                                .monospace(),
+                                        );
                                     });
                                     row.col(|ui| {
+                                        ui.label(RichText::new(&def.name).strong());
+                                    });
+                                    row.col(|ui| {
+                                        if is_mastered {
+                                            ui.label(
+                                                RichText::new("✔ MASTERED")
+                                                    .color(ACCENT_GREEN)
+                                                    .strong(),
+                                            );
+                                        } else {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "LEARNING ({}/{})",
+                                                    cur_ap, max_ap
+                                                ))
+                                                .color(ACCENT_ORANGE)
+                                                .size(11.5),
+                                            );
+                                        }
+                                    });
+                                    row.col(|ui| {
+                                        let progress = if max_ap > 0 {
+                                            (cur_ap as f32 / max_ap as f32).clamp(0.0, 1.0)
+                                        } else {
+                                            1.0
+                                        };
                                         ui.add(
-                                            egui::Slider::new(
-                                                &mut ch.pa_extended[idx].cur,
-                                                0..=999,
-                                            )
-                                            .text("AP"),
+                                            egui::ProgressBar::new(progress)
+                                                .desired_width(100.0)
+                                                .show_percentage(),
                                         );
+                                        ui.add_space(4.0);
+                                        let mut temp_ap = cur_ap;
+                                        if ui
+                                            .add(
+                                                egui::DragValue::new(&mut temp_ap)
+                                                    .range(0..=max_ap.max(255))
+                                                    .suffix(" AP"),
+                                            )
+                                            .changed()
+                                        {
+                                            ch.set_ability_ap(csv_idx, &def.raw_code, def.raw_id, temp_ap);
+                                        }
+                                    });
+                                    row.col(|ui| {
+                                        if ui.small_button("Master").clicked() {
+                                            ch.set_ability_ap(csv_idx, &def.raw_code, def.raw_id, max_ap);
+                                        }
+                                        if ui.small_button("0").clicked() {
+                                            ch.set_ability_ap(csv_idx, &def.raw_code, def.raw_id, 0);
+                                        }
                                     });
                                 });
                             });
                     } else {
+                        // Fallback when no CSV is found for custom preset
+                        ui.label(
+                            RichText::new("No character abilities CSV found for this character preset.")
+                                .color(TEXT_SECONDARY),
+                        );
                         ScrollArea::vertical().show(ui, |ui| {
                             for (i, ap) in ch.pa.iter_mut().enumerate() {
                                 ui.horizontal(|ui| {
@@ -2787,112 +2924,331 @@ impl KupoApp {
 
             CharSubTab::SupportAbilities => {
                 section_frame().show(ui, |ui| {
+                    // Collect learnable support abilities if available
+                    let sa_items: Vec<(Option<usize>, i32, String, u16, i32, String)> =
+                        if let (false, Some(ref abilities)) = (self.sa_show_all, &learnable_abilities) {
+                            abilities
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, a)| a.is_support)
+                                .map(|(idx, a)| {
+                                    (
+                                        Some(idx),
+                                        a.ability_id,
+                                        a.name.clone(),
+                                        a.max_ap,
+                                        a.gems,
+                                        a.source_mod.clone(),
+                                    )
+                                })
+                                .collect()
+                        } else {
+                            // Show all system support abilities (from mod_env.support_abilities)
+                            self.mod_env
+                                .support_abilities
+                                .iter()
+                                .map(|(&id, def)| {
+                                    // See if character has a matching learnable slot
+                                    let learn_slot = learnable_abilities.as_ref().and_then(|list| {
+                                        list.iter().enumerate().find(|(_, a)| a.is_support && a.ability_id == id).map(|(i, _)| i)
+                                    });
+                                    let max_ap = learn_slot
+                                        .and_then(|idx| learnable_abilities.as_ref().map(|l| l[idx].max_ap))
+                                        .unwrap_or(0);
+                                    (
+                                        learn_slot,
+                                        id,
+                                        def.name.clone(),
+                                        max_ap,
+                                        def.gems_count,
+                                        def.source_mod.clone(),
+                                    )
+                                })
+                                .collect()
+                        };
+
+                    // Compute total gems used by equipped abilities
+                    let mut total_gems_used = 0i32;
+                    for &sa_id in &ch.sa_extended {
+                        total_gems_used += self
+                            .mod_env
+                            .support_abilities
+                            .get(&sa_id)
+                            .map(|sa| sa.gems_count)
+                            .unwrap_or(0);
+                    }
+                    for id in 0..64 {
+                        if (ch.sa[(id / 32) as usize] & (1u32 << (id % 32))) != 0 {
+                            if !ch.sa_extended.contains(&id) {
+                                total_gems_used += self
+                                    .mod_env
+                                    .support_abilities
+                                    .get(&id)
+                                    .map(|sa| sa.gems_count)
+                                    .unwrap_or(0);
+                            }
+                        }
+                    }
+
+                    let learned_count = sa_items
+                        .iter()
+                        .filter(|(slot_opt, sa_id, _, max_ap, _, _)| {
+                            if let Some(csv_idx) = slot_opt {
+                                let cur = ch.get_ability_ap(*csv_idx, &format!("SA:{}", sa_id), *sa_id);
+                                *max_ap == 0 || cur >= *max_ap as i32
+                            } else {
+                                ch.is_sa_equipped(*sa_id)
+                            }
+                        })
+                        .count();
+                    let total_sa = sa_items.len();
+
+                    // Magic Stones & Stats Top Bar
                     ui.horizontal(|ui| {
-                        ui.label("Search Support Ability:");
-                        let r = ui.text_edit_singleline(&mut self.sa_search);
+                        let stones_pct = if ch.max_capa > 0 {
+                            (total_gems_used as f32 / ch.max_capa as f32).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let stones_col = if (total_gems_used as u32) <= ch.max_capa {
+                            ACCENT_CYAN
+                        } else {
+                            Color32::from_rgb(240, 80, 80)
+                        };
+                        ui.label(
+                            RichText::new(format!(
+                                "💎 Magic Stones: {} / {}  (Remaining: {})",
+                                total_gems_used, ch.max_capa, ch.cur_capa
+                            ))
+                            .color(stones_col)
+                            .strong(),
+                        );
+                        ui.add(
+                            egui::ProgressBar::new(stones_pct)
+                                .desired_width(100.0)
+                                .show_percentage(),
+                        );
+
+                        if ui.button("Sync Stones").clicked() {
+                            ch.cur_capa = (ch.max_capa as i32 - total_gems_used).max(0) as u32;
+                        }
+                        ui.checkbox(&mut self.sa_auto_sync_stones, "Auto-sync");
+
+                        ui.separator();
+                        ui.label(
+                            RichText::new(format!("Learned: {} / {}", learned_count, total_sa))
+                                .color(ACCENT_GREEN)
+                                .strong(),
+                        );
+                    });
+
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Search:").color(TEXT_SECONDARY));
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut self.sa_search)
+                                .hint_text("Filter support abilities...")
+                                .desired_width(180.0),
+                        );
                         if self.focus_search_requested {
                             r.request_focus();
                             self.focus_search_requested = false;
                         }
-                        if ui.button("Enable All").clicked() {
-                            for &sa_id in self.mod_env.support_abilities.keys() {
-                                if !ch.sa_extended.contains(&sa_id) {
-                                    ch.sa_extended.push(sa_id);
-                                }
-                                if (0..64).contains(&sa_id) {
-                                    ch.sa[(sa_id as usize) >> 5] |= 1u32 << (sa_id & 31);
+                        if !self.sa_search.is_empty() && ui.small_button("✕").clicked() {
+                            self.sa_search.clear();
+                        }
+
+                        ui.separator();
+                        if ui.button(RichText::new("⭐ Master All SAs").strong()).clicked() {
+                            for (slot_opt, sa_id, _, max_ap, _, _) in &sa_items {
+                                if let Some(csv_idx) = slot_opt {
+                                    ch.set_ability_ap(*csv_idx, &format!("SA:{}", sa_id), *sa_id, *max_ap as i32);
                                 }
                             }
                         }
-                        if ui.button("Disable All").clicked() {
-                            ch.sa_extended.clear();
-                            ch.sa = [0, 0];
+                        if ui.button("⚡ Equip All Learned").clicked() {
+                            for (slot_opt, sa_id, _, max_ap, _, _) in &sa_items {
+                                let is_learned = if let Some(csv_idx) = slot_opt {
+                                    let cur = ch.get_ability_ap(*csv_idx, &format!("SA:{}", sa_id), *sa_id);
+                                    *max_ap == 0 || cur >= *max_ap as i32
+                                } else {
+                                    true
+                                };
+                                if is_learned {
+                                    ch.set_sa_equipped(*sa_id, true);
+                                }
+                            }
+                            if self.sa_auto_sync_stones {
+                                let mut used = 0i32;
+                                for id in 0..64 {
+                                    if ch.is_sa_equipped(id) {
+                                        used += self.mod_env.support_abilities.get(&id).map(|sa| sa.gems_count).unwrap_or(0);
+                                    }
+                                }
+                                ch.cur_capa = (ch.max_capa as i32 - used).max(0) as u32;
+                            }
                         }
+                        if ui.button("Unequip All").clicked() {
+                            ch.sa = [0, 0];
+                            ch.sa_extended.clear();
+                            ch.cur_capa = ch.max_capa;
+                        }
+
+                        ui.separator();
+                        ui.checkbox(&mut self.sa_show_all, "Show All 64+ SAs");
+                        ui.checkbox(&mut self.sa_allow_unlearned, "Allow Equipping Unlearned");
                     });
                     ui.separator();
 
                     let q = self.sa_search.to_ascii_lowercase();
-                    let rows_data: Vec<(i32, String, i32, String)> = self
-                        .mod_env
-                        .support_abilities
+                    let filtered_indices: Vec<usize> = sa_items
                         .iter()
-                        .filter(|(id, def)| {
+                        .enumerate()
+                        .filter(|(_, (_, sa_id, name, _, _, _))| {
                             q.is_empty()
-                                || format!("SA:{} {}", id, def.name)
-                                    .to_ascii_lowercase()
-                                    .contains(&q)
+                                || name.to_ascii_lowercase().contains(&q)
+                                || format!("sa:{}", sa_id).contains(&q)
+                                || sa_id.to_string().contains(&q)
                         })
-                        .map(|(&id, def)| {
-                            (id, def.name.clone(), def.gems_count, def.source_mod.clone())
-                        })
+                        .map(|(i, _)| i)
                         .collect();
 
                     let avail_h = ui.available_height().max(200.0);
                     TableBuilder::new(ui)
                         .striped(true)
                         .cell_layout(Layout::left_to_right(Align::Center))
-                        .column(Column::exact(70.0))
-                        .column(Column::exact(240.0))
-                        .column(Column::exact(80.0))
+                        .column(Column::exact(68.0))
+                        .column(Column::exact(65.0))
+                        .column(Column::exact(82.0))
+                        .column(Column::exact(190.0))
+                        .column(Column::exact(135.0))
                         .column(Column::remainder())
+                        .column(Column::exact(100.0))
                         .max_scroll_height(avail_h)
-                        .header(22.0, |mut header| {
+                        .header(24.0, |mut header| {
                             header.col(|ui| {
                                 ui.label(RichText::new("Equipped").color(TEXT_SECONDARY).strong());
                             });
                             header.col(|ui| {
-                                ui.label(
-                                    RichText::new("Support Ability")
-                                        .color(TEXT_SECONDARY)
-                                        .strong(),
-                                );
+                                ui.label(RichText::new("Code").color(TEXT_SECONDARY).strong());
                             });
                             header.col(|ui| {
                                 ui.label(RichText::new("Gem Cost").color(TEXT_SECONDARY).strong());
                             });
                             header.col(|ui| {
-                                ui.label(
-                                    RichText::new("Source Mod").color(TEXT_SECONDARY).strong(),
-                                );
+                                ui.label(RichText::new("Support Ability").color(TEXT_SECONDARY).strong());
+                            });
+                            header.col(|ui| {
+                                ui.label(RichText::new("Status").color(TEXT_SECONDARY).strong());
+                            });
+                            header.col(|ui| {
+                                ui.label(RichText::new("AP Progress & Adjust").color(TEXT_SECONDARY).strong());
+                            });
+                            header.col(|ui| {
+                                ui.label(RichText::new("Action").color(TEXT_SECONDARY).strong());
                             });
                         })
                         .body(|body| {
-                            body.rows(24.0, rows_data.len(), |mut row| {
-                                let (sa_id, ref name, gems, ref src_mod) = rows_data[row.index()];
-                                let mut enabled = ch.sa_extended.contains(&sa_id)
-                                    || ((0..64).contains(&sa_id)
-                                        && (ch.sa[(sa_id as usize) >> 5] & (1u32 << (sa_id & 31)))
-                                            != 0);
+                            body.rows(26.0, filtered_indices.len(), |mut row| {
+                                let item_idx = filtered_indices[row.index()];
+                                let (slot_opt, sa_id, ref name, max_ap, gems, ref src_mod) = sa_items[item_idx];
+
+                                let mut is_equipped = ch.is_sa_equipped(sa_id);
+                                let cur_ap = if let Some(csv_idx) = slot_opt {
+                                    ch.get_ability_ap(csv_idx, &format!("SA:{}", sa_id), sa_id)
+                                } else {
+                                    0
+                                };
+                                let is_learned = slot_opt.is_none() || max_ap == 0 || cur_ap >= max_ap as i32;
+                                let can_equip = is_learned || self.sa_allow_unlearned;
+
                                 row.col(|ui| {
-                                    if ui.checkbox(&mut enabled, "").changed() {
-                                        if enabled {
-                                            if !ch.sa_extended.contains(&sa_id) {
-                                                ch.sa_extended.push(sa_id);
-                                            }
-                                            if (0..64).contains(&sa_id) {
-                                                ch.sa[(sa_id as usize) >> 5] |=
-                                                    1u32 << (sa_id & 31);
-                                            }
-                                        } else {
-                                            ch.sa_extended.retain(|&x| x != sa_id);
-                                            if (0..64).contains(&sa_id) {
-                                                ch.sa[(sa_id as usize) >> 5] &=
-                                                    !(1u32 << (sa_id & 31));
+                                    ui.add_enabled_ui(can_equip, |ui| {
+                                        if ui.checkbox(&mut is_equipped, "").changed() {
+                                            ch.set_sa_equipped(sa_id, is_equipped);
+                                            if self.sa_auto_sync_stones {
+                                                if is_equipped {
+                                                    ch.cur_capa = ch.cur_capa.saturating_sub(gems as u32);
+                                                } else {
+                                                    ch.cur_capa = (ch.cur_capa + gems as u32).min(ch.max_capa);
+                                                }
                                             }
                                         }
+                                    });
+                                    if !can_equip {
+                                        ui.label(RichText::new("🔒").size(10.0)).on_hover_text("Ability must reach required AP to learn before equipping.");
                                     }
                                 });
                                 row.col(|ui| {
                                     ui.label(
-                                        RichText::new(format!("[SA:{:02}] {}", sa_id, name))
-                                            .strong(),
+                                        RichText::new(format!("SA:{}", sa_id))
+                                            .color(ACCENT_BLUE)
+                                            .monospace(),
                                     );
                                 });
                                 row.col(|ui| {
-                                    ui.label(format!("{} Gems", gems));
+                                    ui.label(
+                                        RichText::new(format!("💎 {}", gems))
+                                            .color(ACCENT_CYAN)
+                                            .strong(),
+                                    )
+                                    .on_hover_text(format!("AbilityGems cost: {} stones ({})", gems, src_mod));
                                 });
                                 row.col(|ui| {
-                                    ui.label(RichText::new(src_mod).color(TEXT_SECONDARY));
+                                    ui.label(RichText::new(name).strong());
+                                });
+                                row.col(|ui| {
+                                    if is_learned {
+                                        ui.label(
+                                            RichText::new("✔ LEARNED")
+                                                .color(ACCENT_GREEN)
+                                                .strong(),
+                                        );
+                                    } else {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "LEARNING ({}/{})",
+                                                cur_ap, max_ap
+                                            ))
+                                            .color(ACCENT_ORANGE)
+                                            .size(11.5),
+                                        );
+                                    }
+                                });
+                                row.col(|ui| {
+                                    if let Some(csv_idx) = slot_opt {
+                                        let max_i = max_ap as i32;
+                                        let progress = if max_i > 0 {
+                                            (cur_ap as f32 / max_i as f32).clamp(0.0, 1.0)
+                                        } else {
+                                            1.0
+                                        };
+                                        ui.add(
+                                            egui::ProgressBar::new(progress)
+                                                .desired_width(90.0)
+                                                .show_percentage(),
+                                        );
+                                        ui.add_space(4.0);
+                                        let mut temp_ap = cur_ap;
+                                        if ui
+                                            .add(
+                                                egui::DragValue::new(&mut temp_ap)
+                                                    .range(0..=max_i.max(255))
+                                                    .suffix(" AP"),
+                                            )
+                                            .changed()
+                                        {
+                                            ch.set_ability_ap(csv_idx, &format!("SA:{}", sa_id), sa_id, temp_ap);
+                                        }
+                                    } else {
+                                        ui.label(RichText::new("System SA").color(TEXT_SECONDARY));
+                                    }
+                                });
+                                row.col(|ui| {
+                                    if let Some(csv_idx) = slot_opt {
+                                        if ui.small_button("Learn").clicked() {
+                                            ch.set_ability_ap(csv_idx, &format!("SA:{}", sa_id), sa_id, max_ap as i32);
+                                        }
+                                    }
                                 });
                             });
                         });

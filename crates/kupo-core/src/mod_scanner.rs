@@ -3,6 +3,7 @@ use image::{DynamicImage, GenericImageView, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use crate::model::{strip_ff9_opcodes, CharacterRecord};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ItemDef {
@@ -86,6 +87,30 @@ pub struct SupportAbilityDef {
     pub id: i32,
     pub name: String,
     pub gems_count: i32,
+    pub source_mod: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LearnableAbilityDef {
+    /// True for Support Ability (`SA:11`), False for Active Ability (`AA:101`).
+    pub is_support: bool,
+    /// Ability ID in its respective namespace:
+    /// For AA: BattleAbilityId (e.g. 101 for Flee).
+    /// For SA: SupportAbility ID (e.g. 11 for Long Reach).
+    pub ability_id: i32,
+    /// Raw combined ID as computed by Memoria `CsvParser.AnyAbility`:
+    /// For AA: (id / 192) * 256 + (id % 192)
+    /// For SA: (id / 64) * 256 + (id % 64) + 192
+    pub raw_id: i32,
+    /// The original string token in CSV (e.g. "AA:101", "SA:11").
+    pub raw_code: String,
+    /// Required AP to learn/master the ability (the second column in CSV).
+    pub max_ap: u16,
+    /// Display name of the ability (from CSV comment or name databases).
+    pub name: String,
+    /// Gem cost if it is a Support Ability (from AbilityGems.csv).
+    pub gems: i32,
+    /// Mod that defined this character ability list.
     pub source_mod: String,
 }
 
@@ -274,6 +299,7 @@ pub struct ModEnvironment {
     pub tetra_master_config: TetraMasterConfig,
     pub character_params: BTreeMap<i32, CharacterParamDef>,
     pub battle_params: BTreeMap<i32, BattleParamDef>,
+    pub character_learnable_abilities: HashMap<String, Vec<LearnableAbilityDef>>,
     pub portrait_atlas_path: Option<PathBuf>,
     pub portrait_tpsheet_path: Option<PathBuf>,
     pub portrait_sprites: HashMap<String, SpriteRect>,
@@ -501,6 +527,9 @@ impl ModEnvironment {
             }
         }
 
+        // 3C. Re-sync gem costs and names for all character learnable abilities
+        env.sync_support_ability_gems();
+
         // 4. Resolve highest-priority Portrait Atlas (`Face Atlas.png` + `Face Atlas.tpsheet`)
         env.resolve_portrait_atlas();
 
@@ -664,6 +693,31 @@ impl ModEnvironment {
             if let Ok(bytes) = std::fs::read(&gems_csv) {
                 let text = String::from_utf8_lossy(&bytes);
                 self.parse_ability_gems_csv(&text, mod_name);
+            }
+        }
+
+        // Scan Characters\Abilities\*.csv (Zidane.csv, Vivi.csv, etc.)
+        let abil_dir = data_dir.join(r"Characters\Abilities");
+        if abil_dir.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(&abil_dir) {
+                for entry in entries.filter_map(|e| e.ok()) {
+                    let path = entry.path();
+                    if path.is_file() {
+                        let name_str = path.file_name().unwrap_or_default().to_string_lossy();
+                        if name_str.eq_ignore_ascii_case("AbilityGems.csv")
+                            || name_str.ends_with(".txt")
+                        {
+                            continue;
+                        }
+                        if name_str.to_ascii_lowercase().ends_with(".csv") {
+                            let preset_name = &name_str[..name_str.len() - 4];
+                            if let Ok(bytes) = std::fs::read(&path) {
+                                let text = String::from_utf8_lossy(&bytes);
+                                self.parse_character_abilities_csv(preset_name, &text, mod_name);
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -927,20 +981,10 @@ impl ModEnvironment {
     }
 
     fn parse_ability_gems_csv(&mut self, text: &str, mod_name: &str) {
-        let mut include_id = false;
         let mut row_idx = 0i32;
         for raw_line in text.lines() {
             let line = raw_line.trim_start_matches('\u{feff}').trim();
-            if line.is_empty() {
-                continue;
-            }
-            if let Some(meta) = line.strip_prefix("#!") {
-                if meta.trim().eq_ignore_ascii_case("IncludeId") {
-                    include_id = true;
-                }
-                continue;
-            }
-            if line.starts_with('#') {
+            if line.is_empty() || line.starts_with('#') {
                 continue;
             }
             let (data_part, comment_part) = split_csv_comment(line);
@@ -948,36 +992,179 @@ impl ModEnvironment {
             if cols.is_empty() {
                 continue;
             }
-            let (id, gems_count) = if include_id && cols.len() >= 2 {
-                let id = cols[0].parse::<i32>().unwrap_or(row_idx);
-                let gems = cols[1].parse::<i32>().unwrap_or(0);
-                (id, gems)
+
+            // In Memoria CharacterAbilityGems.cs:
+            // Comment;Id;Gems;BoostedVersion(s)
+            // e.g.: Long Reach;11;16;
+            let (name_from_col, id, gems_count) = if cols.len() >= 3 {
+                let name = cols[0].to_string();
+                let id = cols[1].parse::<i32>().unwrap_or(row_idx);
+                let gems = cols[2].parse::<i32>().unwrap_or(0);
+                (name, id, gems)
+            } else if cols.len() == 2 {
+                if let (Ok(id), Ok(gems)) = (cols[0].parse::<i32>(), cols[1].parse::<i32>()) {
+                    (String::new(), id, gems)
+                } else if let Ok(gems) = cols[1].parse::<i32>() {
+                    (cols[0].to_string(), row_idx, gems)
+                } else {
+                    (cols[0].to_string(), row_idx, 0)
+                }
             } else {
                 let gems = cols[0].parse::<i32>().unwrap_or(0);
-                (row_idx, gems)
+                (String::new(), row_idx, gems)
             };
             row_idx += 1;
 
             let comment_name = extract_comment_label(comment_part);
+            let final_name = if !name_from_col.is_empty() {
+                name_from_col
+            } else if !comment_name.is_empty() {
+                comment_name
+            } else {
+                String::new()
+            };
+
             self.support_abilities
                 .entry(id)
                 .and_modify(|sa| {
                     sa.gems_count = gems_count;
                     sa.source_mod = mod_name.to_string();
-                    if sa.name.is_empty() && !comment_name.is_empty() {
-                        sa.name = comment_name.clone();
+                    if !final_name.is_empty() && (sa.name.is_empty() || sa.name.starts_with("SA #")) {
+                        sa.name = final_name.clone();
                     }
                 })
                 .or_insert_with(|| SupportAbilityDef {
                     id,
-                    name: if !comment_name.is_empty() {
-                        comment_name
+                    name: if !final_name.is_empty() {
+                        final_name
                     } else {
                         format!("SA #{}", id)
                     },
                     gems_count,
                     source_mod: mod_name.to_string(),
                 });
+        }
+    }
+
+    fn parse_character_abilities_csv(&mut self, preset_name: &str, text: &str, mod_name: &str) {
+        let mut abilities = Vec::new();
+        for raw_line in text.lines() {
+            let line = raw_line.trim_start_matches('\u{feff}').trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (data_part, comment_part) = split_csv_comment(line);
+            let cols: Vec<&str> = data_part.split(';').map(|s| s.trim()).collect();
+            if cols.is_empty() {
+                continue;
+            }
+            let raw_code = cols[0].to_string();
+            if raw_code.is_empty() || raw_code == "0" {
+                continue;
+            }
+            let max_ap = cols.get(1).and_then(|s| s.parse::<u16>().ok()).unwrap_or(0);
+
+            let (is_support, ability_id, raw_id) = parse_ability_code(&raw_code);
+
+            let comment_name = extract_comment_label(comment_part);
+            let name = if !comment_name.is_empty() {
+                comment_name
+            } else if is_support {
+                self.support_abilities
+                    .get(&ability_id)
+                    .map(|sa| sa.name.clone())
+                    .unwrap_or_else(|| format!("SA #{}", ability_id))
+            } else {
+                self.active_abilities
+                    .get(&ability_id)
+                    .cloned()
+                    .unwrap_or_else(|| format!("AA #{}", ability_id))
+            };
+
+            let gems = if is_support {
+                self.support_abilities
+                    .get(&ability_id)
+                    .map(|sa| sa.gems_count)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+
+            abilities.push(LearnableAbilityDef {
+                is_support,
+                ability_id,
+                raw_id,
+                raw_code,
+                max_ap,
+                name,
+                gems,
+                source_mod: mod_name.to_string(),
+            });
+        }
+
+        if !abilities.is_empty() {
+            let lower = preset_name.to_ascii_lowercase();
+            match lower.as_str() {
+                "zidane" => {
+                    self.character_learnable_abilities.insert("0".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("zidane".to_string(), abilities);
+                }
+                "vivi" => {
+                    self.character_learnable_abilities.insert("1".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("vivi".to_string(), abilities);
+                }
+                "garnet" => {
+                    self.character_learnable_abilities.insert("2".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("garnet".to_string(), abilities);
+                }
+                "steiner" => {
+                    self.character_learnable_abilities.insert("3".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("steiner".to_string(), abilities);
+                }
+                "freya" => {
+                    self.character_learnable_abilities.insert("4".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("freya".to_string(), abilities);
+                }
+                "quina" => {
+                    self.character_learnable_abilities.insert("5".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("quina".to_string(), abilities);
+                }
+                "eiko" => {
+                    self.character_learnable_abilities.insert("6".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("eiko".to_string(), abilities);
+                }
+                "amarant" => {
+                    self.character_learnable_abilities.insert("7".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("amarant".to_string(), abilities);
+                }
+                "cinna1" | "cinna2" | "cinna" => {
+                    self.character_learnable_abilities.insert("8".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("9".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("cinna".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert(lower, abilities);
+                }
+                "marcus1" | "marcus2" | "marcus" => {
+                    self.character_learnable_abilities.insert("10".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("11".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("marcus".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert(lower, abilities);
+                }
+                "blank1" | "blank2" | "blank" => {
+                    self.character_learnable_abilities.insert("12".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("13".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("blank".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert(lower, abilities);
+                }
+                "beatrix1" | "beatrix2" | "beatrix" => {
+                    self.character_learnable_abilities.insert("14".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("15".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert("beatrix".to_string(), abilities.clone());
+                    self.character_learnable_abilities.insert(lower, abilities);
+                }
+                other => {
+                    self.character_learnable_abilities.insert(other.to_string(), abilities);
+                }
+            }
         }
     }
 
@@ -1183,6 +1370,74 @@ impl ModEnvironment {
             }
         }
         raw_id.to_string()
+    }
+
+    pub fn sync_support_ability_gems(&mut self) {
+        for list in self.character_learnable_abilities.values_mut() {
+            for abil in list.iter_mut() {
+                if abil.is_support {
+                    if let Some(sa) = self.support_abilities.get(&abil.ability_id) {
+                        abil.gems = sa.gems_count;
+                        if abil.name.is_empty() || abil.name.starts_with("SA #") {
+                            if !sa.name.is_empty() {
+                                abil.name = sa.name.clone();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn get_character_learnable_abilities(
+        &self,
+        ch: &CharacterRecord,
+    ) -> Option<&Vec<LearnableAbilityDef>> {
+        let clean_name = strip_ff9_opcodes(&ch.name).trim().to_ascii_lowercase();
+        let menu_str = ch.menu_type.to_string();
+        let slot_str = ch.slot_no.to_string();
+
+        if let Some(list) = self.character_learnable_abilities.get(&clean_name) {
+            return Some(list);
+        }
+        if let Some(list) = self.character_learnable_abilities.get(&menu_str) {
+            return Some(list);
+        }
+        if let Some(list) = self.character_learnable_abilities.get(&slot_str) {
+            return Some(list);
+        }
+        let std_name = match ch.menu_type {
+            0 => "zidane",
+            1 => "vivi",
+            2 => "garnet",
+            3 => "steiner",
+            4 => "freya",
+            5 => "quina",
+            6 => "eiko",
+            7 => "amarant",
+            8 | 9 => "cinna",
+            10 | 11 => "marcus",
+            12 | 13 => "blank",
+            14 | 15 => "beatrix",
+            _ => match ch.slot_no {
+                0 => "zidane",
+                1 => "vivi",
+                2 => "garnet",
+                3 => "steiner",
+                4 => "freya",
+                5 => "quina",
+                6 => "eiko",
+                7 => "amarant",
+                8 => "cinna",
+                _ => "",
+            },
+        };
+        if !std_name.is_empty() {
+            if let Some(list) = self.character_learnable_abilities.get(std_name) {
+                return Some(list);
+            }
+        }
+        None
     }
 
     fn build_mod_packages(&mut self) {
@@ -1731,5 +1986,37 @@ fn parse_character_id_token(token: &str) -> Option<i32> {
         "blank" => Some(10),
         "beatrix" => Some(11),
         _ => None,
+    }
+}
+
+/// Parses an ability token (e.g. "AA:101", "SA:11", or raw integer) into:
+/// `(is_support, ability_id, raw_id)` following Memoria's `CsvParser.AnyAbility`.
+pub fn parse_ability_code(raw: &str) -> (bool, i32, i32) {
+    let raw = raw.trim();
+    if let Some(rest) = raw.strip_prefix("AA:") {
+        let active_id = rest.parse::<i32>().unwrap_or(0);
+        let pool_num = active_id / 192;
+        let id_in_pool = active_id % 192;
+        let raw_id = pool_num * 256 + id_in_pool;
+        (false, active_id, raw_id)
+    } else if let Some(rest) = raw.strip_prefix("SA:") {
+        let support_id = rest.parse::<i32>().unwrap_or(0);
+        let pool_num = support_id / 64;
+        let id_in_pool = support_id % 64;
+        let raw_id = pool_num * 256 + id_in_pool + 192;
+        (true, support_id, raw_id)
+    } else if let Ok(val) = raw.parse::<i32>() {
+        let mod_id = val % 256;
+        if mod_id >= 192 {
+            let pool_num = val / 256;
+            let support_id = pool_num * 64 + (mod_id - 192);
+            (true, support_id, val)
+        } else {
+            let pool_num = val / 256;
+            let active_id = pool_num * 192 + mod_id;
+            (false, active_id, val)
+        }
+    } else {
+        (false, 0, 0)
     }
 }
