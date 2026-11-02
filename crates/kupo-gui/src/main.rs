@@ -1513,8 +1513,12 @@ impl eframe::App for KupoApp {
                                     .strong(),
                             );
                         });
-                    badge_resp.response.on_hover_text(format!(
-                        "Store / Platform Source: {}\nSave Location Standard: {}\nDetected Game Folder: {}\nActive Save Container: {}",
+                    let badge_interact = ui.interact(badge_resp.response.rect, Id::new("vendor_badge_click"), Sense::click());
+                    if badge_interact.clicked() {
+                        self.active_tab = EditorTab::Settings;
+                    }
+                    badge_interact.on_hover_text(format!(
+                        "Store / Platform Source: {}\nSave Location Standard: {}\nDetected Game Folder: {}\nActive Save Container: {}\n\n(Click to configure in Settings)",
                         self.mod_env.game_vendor.label(),
                         self.mod_env.game_vendor.save_location_hint(),
                         game_dir_str,
@@ -1522,47 +1526,6 @@ impl eframe::App for KupoApp {
                     ));
 
                     ui.separator();
-
-                    if ui
-                        .button("Select Game Folder...")
-                        .on_hover_text(format!(
-                            "Current Game Folder: {}\nClick to pick your FINAL FANTASY IX installation folder (Steam / GOG / Standalone) and auto-resolve its save location.",
-                            game_dir_str
-                        ))
-                        .clicked()
-                    {
-                        let mut dlg = rfd::FileDialog::new()
-                            .set_title("Select Final Fantasy IX Game Folder (Steam / GOG / Standalone)");
-                        if let Some(ref gr) = self.game_root {
-                            dlg = dlg.set_directory(gr);
-                        }
-                        if let Some(dir) = dlg.pick_folder() {
-                            self.set_game_root(dir);
-                        }
-                    }
-
-                    if ui
-                        .button("Select Save File...")
-                        .on_hover_text(format!(
-                            "Current Save: {}\nClick to pick SavedData_ww.dat (or an individual Memoria companion save) directly.",
-                            save_file_str
-                        ))
-                        .clicked()
-                    {
-                        let mut dlg = rfd::FileDialog::new()
-                            .set_title("Select Final Fantasy IX Save File (SavedData_ww.dat or Memoria save)")
-                            .add_filter("FFIX Save Files (*.dat)", &["dat", "bak"]);
-                        if let Some(ref sp) = self.save_path {
-                            if let Some(parent) = sp.parent() {
-                                dlg = dlg.set_directory(parent);
-                            }
-                        } else if let Some(ref gr) = self.game_root {
-                            dlg = dlg.set_directory(gr);
-                        }
-                        if let Some(file) = dlg.pick_file() {
-                            self.load_save_container(file);
-                        }
-                    }
 
                     if ui
                         .button("Open Save Folder")
@@ -6428,7 +6391,121 @@ impl KupoApp {
             ui.separator();
             ui.add_space(8.0);
 
-            // Section 3: Research & Development Credits
+            // Section 3: Game Installation & Save Data Paths
+            section_header(ui, "📁 Game Installation & Save Data Locations");
+            ui.label(
+                RichText::new(
+                    "Paths are automatically discovered on launch based on standard Steam, GOG, and AppData directories. You can override or re-point them here if needed:",
+                )
+                .color(p.text_secondary),
+            );
+            ui.add_space(6.0);
+
+            Frame::none()
+                .fill(p.bg_panel)
+                .stroke(Stroke::new(1.0, p.border_color))
+                .rounding(4.0)
+                .inner_margin(Margin::same(12.0))
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        // Game Installation Folder
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Game Installation Folder:").color(p.accent_gold).strong());
+                            ui.label(
+                                RichText::new(format!("[{}]", self.mod_env.game_vendor.label()))
+                                    .size(11.0)
+                                    .color(p.accent_blue)
+                                    .strong(),
+                            );
+                        });
+                        ui.add_space(3.0);
+                        ui.horizontal(|ui| {
+                            let game_dir_str = self
+                                .game_root
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "Not Detected (click Browse to set)".to_string());
+                            let mut text_buf = game_dir_str;
+                            ui.add_sized(
+                                [ui.available_width() - 250.0, 24.0],
+                                egui::TextEdit::singleline(&mut text_buf).interactive(false),
+                            );
+                            if ui.button("Browse Game Folder...").clicked() {
+                                let mut dlg = rfd::FileDialog::new()
+                                    .set_title("Select Final Fantasy IX Game Folder (Steam / GOG / Standalone)");
+                                if let Some(ref gr) = self.game_root {
+                                    dlg = dlg.set_directory(gr);
+                                }
+                                if let Some(dir) = dlg.pick_folder() {
+                                    self.set_game_root(dir);
+                                }
+                            }
+                            if let Some(ref root) = self.game_root {
+                                if ui.button("Open in Explorer").clicked() {
+                                    let _ = std::process::Command::new("explorer").arg(root).spawn();
+                                }
+                            }
+                        });
+
+                        ui.add_space(10.0);
+
+                        // Save Data File
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Active Save File (SavedData_ww.dat):").color(p.accent_gold).strong());
+                        });
+                        ui.add_space(3.0);
+                        ui.horizontal(|ui| {
+                            let save_file_str = self
+                                .save_path
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "Not Found (click Browse or drag & drop a .dat file)".to_string());
+                            let mut text_buf = save_file_str;
+                            ui.add_sized(
+                                [ui.available_width() - 250.0, 24.0],
+                                egui::TextEdit::singleline(&mut text_buf).interactive(false),
+                            );
+                            if ui.button("Browse Save File...").clicked() {
+                                let mut dlg = rfd::FileDialog::new()
+                                    .set_title("Select Final Fantasy IX Save File (SavedData_ww.dat or Memoria save)")
+                                    .add_filter("FFIX Save Files (*.dat)", &["dat", "bak"]);
+                                if let Some(ref sp) = self.save_path {
+                                    if let Some(parent) = sp.parent() {
+                                        dlg = dlg.set_directory(parent);
+                                    }
+                                } else if let Some(ref gr) = self.game_root {
+                                    dlg = dlg.set_directory(gr);
+                                }
+                                if let Some(file) = dlg.pick_file() {
+                                    self.load_save_container(file);
+                                }
+                            }
+                            let folder = self
+                                .save_path
+                                .as_ref()
+                                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                                .or_else(ModEnvironment::auto_detect_save_dir);
+                            if let Some(dir) = folder {
+                                if ui.button("Open Save Folder").clicked() {
+                                    let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                                }
+                            }
+                        });
+
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("💡 Tip: You can drag and drop any SavedData_ww.dat or backup file directly into the app window at any time.")
+                                .size(11.0)
+                                .color(p.text_secondary),
+                        );
+                    });
+                });
+
+            ui.add_space(14.0);
+            ui.separator();
+            ui.add_space(8.0);
+
+            // Section 4: Research & Development Credits
             section_header(ui, "🏆 Acknowledgements & Special Credits");
             ui.label(
                 RichText::new(
