@@ -135,6 +135,16 @@ pub struct SaveSlotEditor {
     pub quadmist_lose: i16,
     pub quadmist_draw: i16,
     pub cards: Vec<CardRecord>,
+
+    // Story, Scenario & Events (decoded from vanilla.event.g_event_global_base64 and 20000_Event)
+    pub g_event_global: Vec<u8>, // 2048 bytes
+    pub scenario_counter: u16,
+    pub field_entrance: u16,
+    pub fld_map_no: i16,
+    pub fld_loc_no: i16,
+    pub wld_map_no: i16,
+    pub wld_loc_no: i16,
+    pub ate_check_array: Vec<i32>,
 }
 
 impl SaveSlotEditor {
@@ -454,6 +464,52 @@ impl SaveSlotEditor {
             }
         }
 
+        // Decode Event State & Scenario progression
+        use base64::Engine;
+        let mut g_event_global = base64::engine::general_purpose::STANDARD
+            .decode(vanilla.event.g_event_global_base64.trim())
+            .unwrap_or_else(|_| vec![0u8; 2048]);
+        if g_event_global.len() < 2048 {
+            g_event_global.resize(2048, 0);
+        }
+
+        // Overlay 20000_Event.gEventGlobal from Memoria if present
+        if let Some(ref mem) = memoria_tree {
+            if let Some(ev) = mem.get("20000_Event") {
+                if let Some(b64) = ev.get("gEventGlobal").and_then(|n| n.as_value_string()) {
+                    if let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
+                        if decoded.len() >= 2048 {
+                            g_event_global = decoded;
+                        }
+                    }
+                }
+            }
+        }
+
+        let scenario_counter = (g_event_global[0] as u16) | ((g_event_global[1] as u16) << 8);
+        let field_entrance = (g_event_global[2] as u16) | ((g_event_global[3] as u16) << 8);
+
+        let fld_map_no = vanilla.state.fld_map_no;
+        let fld_loc_no = vanilla.state.fld_loc_no;
+        let wld_map_no = vanilla.state.wld_map_no;
+        let wld_loc_no = vanilla.state.wld_loc_no;
+
+        let mut ate_check_array = vanilla.achievement.ate_check_array.clone();
+        if ate_check_array.len() < 100 {
+            ate_check_array.resize(100, 0);
+        }
+        if let Some(ref mem) = memoria_tree {
+            if let Some(ach) = mem.get("80000_Achievement") {
+                if let Some(ate_arr) = ach.get("AteCheckArray").and_then(|n| n.as_array()) {
+                    for i in 0..100.min(ate_arr.len()) {
+                        if let Some(v) = ate_arr[i].as_i32() {
+                            ate_check_array[i] = v;
+                        }
+                    }
+                }
+            }
+        }
+
         Self {
             is_autosave,
             slot_id,
@@ -480,6 +536,14 @@ impl SaveSlotEditor {
             quadmist_lose,
             quadmist_draw,
             cards,
+            g_event_global,
+            scenario_counter,
+            field_entrance,
+            fld_map_no,
+            fld_loc_no,
+            wld_map_no,
+            wld_loc_no,
+            ate_check_array,
         }
     }
 
@@ -1096,7 +1160,42 @@ impl SaveSlotEditor {
                     *mc_slot = SimpleJsonNode::Array(card_nodes);
                 }
             }
+
+            // Update 80000_Achievement AteCheckArray
+            if let Some(ach) = mem.get_mut("80000_Achievement") {
+                if let Some(arr) = ach.get_mut("AteCheckArray").and_then(|n| n.as_array_mut()) {
+                    for i in 0..100.min(arr.len()).min(self.ate_check_array.len()) {
+                        arr[i].set_scalar_preserving_tag(self.ate_check_array[i].to_string());
+                    }
+                }
+            }
         }
+
+        // 9. Sync Story, Event State, Map Locations and Achievements
+        if self.g_event_global.len() < 2048 {
+            self.g_event_global.resize(2048, 0);
+        }
+        self.g_event_global[0] = (self.scenario_counter & 0xFF) as u8;
+        self.g_event_global[1] = ((self.scenario_counter >> 8) & 0xFF) as u8;
+        self.g_event_global[2] = (self.field_entrance & 0xFF) as u8;
+        self.g_event_global[3] = ((self.field_entrance >> 8) & 0xFF) as u8;
+
+        use base64::Engine;
+        let event_b64 = base64::engine::general_purpose::STANDARD.encode(&self.g_event_global);
+        self.vanilla.event.g_event_global_base64 = event_b64.clone();
+
+        if let Some(ref mut mem) = self.memoria_tree {
+            if let Some(ev) = mem.get_mut("20000_Event") {
+                set_child_scalar(ev, "gEventGlobal", event_b64);
+            }
+        }
+
+        self.vanilla.state.fld_map_no = self.fld_map_no;
+        self.vanilla.state.fld_loc_no = self.fld_loc_no;
+        self.vanilla.state.wld_map_no = self.wld_map_no;
+        self.vanilla.state.wld_loc_no = self.wld_loc_no;
+
+        self.vanilla.achievement.ate_check_array = self.ate_check_array.clone();
 
         Ok(())
     }
@@ -1209,7 +1308,347 @@ impl SaveSlotEditor {
         set_child_scalar(pnode, "basis_capa", ch.basis_capa.to_string());
         set_child_scalar(pnode, "basis_max_capa", ch.basis_max_capa.to_string());
     }
+
+    // =========================================================================
+    // Story, Scenario & Event Progression Helpers
+    // =========================================================================
+
+    pub fn disc_number(&self) -> u8 {
+        if self.scenario_counter < 3700 {
+            1
+        } else if self.scenario_counter < 7000 {
+            2
+        } else if self.scenario_counter < 11100 {
+            3
+        } else {
+            4
+        }
+    }
+
+    pub fn scenario_chapter_name(&self) -> &'static str {
+        match self.scenario_counter {
+            0..=200 => "Alexandria — Prima Vista Opening & Baku's Rehearsal",
+            201..=500 => "Alexandria — Steeple Rooftops & Alexandria Castle Grounds",
+            501..=900 => "Alexandria Castle — Kidnapping Princess Garnet & Escape",
+            901..=1500 => "Evil Forest — Prima Vista Crash Site & Search for Dagger",
+            1501..=2000 => "Evil Forest — Plant Brain & Petrification of Blank",
+            2001..=2600 => "Ice Cavern — Blizzard Trail & Black Waltz No. 1",
+            2601..=3200 => "Village of Dali — Underground Factory & Black Waltz No. 2",
+            3201..=3500 => "Cargo Ship — Aerial Duel with Black Waltz No. 3",
+            3501..=3699 => "Lindblum — Grand Castle & Festival of the Hunt",
+            3700..=4100 => "Dragon's Gate & Gizamaluke's Grotto",
+            4101..=4600 => "Burmecia — Realm of Eternal Rain & Beatrix Encounter",
+            4601..=5200 => "Cleyra — Settlement in the Sandstorm & Alexandria Invasion",
+            5201..=5800 => "Alexandria Castle — Extraction Ritual & Rescue of Princess Garnet",
+            5801..=6300 => "Pinnacle Rocks, Gargan Roo & Fossil Roo Mining Trail",
+            6301..=6800 => "Conde Petie, Dwarf Ceremony & Mountain Path to Outer Continent",
+            6801..=6999 => "Madain Sari & Iifa Tree — Tree of Life & Brahne's Armada",
+            7000..=7600 => "Alexandria — Garnet's Coronation & Bahamut Siege",
+            7601..=8300 => "Treno — Card Tournament, Doctor Tot & Gargan Roo",
+            8301..=8900 => "Lindblum — Rebuilding, Hilda Garde III Construction & Blue Narciss",
+            8901..=9500 => "Desert Palace & Oeilvert — Anti-Magic Forgotten Domain",
+            9501..=9990 => "Mount Gulug — Rescuing Eiko, Mog's True Form & Hilda Reclaimed",
+            9991..=10300 => "Alexandria — Dagger Cuts Hair & Memory of Alexandria Restored",
+            10301..=10700 => "Ipsen's Castle — Inverted Logic & Four Shrines Awakening",
+            10701..=11099 => "Terra — Bran Bal & Pandemonium (Garland & Kuja)",
+            11100..=11500 => "Assault of the Silver Dragons & The Invincible",
+            11501..=11999 => "Memoria — Origin of Life & Space-Time Corridor",
+            _ => "Crystal World — Final Gateway & Necron",
+        }
+    }
+
+    pub fn is_eiko_abducted(&self) -> bool {
+        self.scenario_counter >= 9860 && self.scenario_counter < 9990
+    }
+
+    pub fn has_short_hair(&self) -> bool {
+        self.scenario_counter >= 10300
+    }
+
+    pub fn trance_gauge_unlocked(&self) -> bool {
+        self.g_event_global.get(16).copied().unwrap_or(0) != 0
+    }
+
+    pub fn set_trance_gauge_unlocked(&mut self, val: bool) {
+        if self.g_event_global.len() > 16 {
+            self.g_event_global[16] = if val { 1 } else { 0 };
+        }
+    }
+
+    pub fn garnet_depressed(&self) -> bool {
+        self.g_event_global.get(17).copied().unwrap_or(0) != 0
+    }
+
+    pub fn set_garnet_depressed(&mut self, val: bool) {
+        if self.g_event_global.len() > 17 {
+            self.g_event_global[17] = if val { 1 } else { 0 };
+        }
+    }
+
+    pub fn garnet_summon_locked(&self) -> bool {
+        self.g_event_global.get(18).copied().unwrap_or(0) != 0
+    }
+
+    pub fn set_garnet_summon_locked(&mut self, val: bool) {
+        if self.g_event_global.len() > 18 {
+            self.g_event_global[18] = if val { 1 } else { 0 };
+        }
+    }
+
+    pub fn oeilvert_nomagic(&self) -> bool {
+        self.g_event_global.get(227).copied().unwrap_or(0) != 0
+    }
+
+    pub fn set_oeilvert_nomagic(&mut self, val: bool) {
+        if self.g_event_global.len() > 227 {
+            self.g_event_global[227] = if val { 1 } else { 0 };
+        }
+    }
+
+    pub fn summon_ray_flag(&self) -> bool {
+        self.g_event_global.get(193).copied().unwrap_or(0) != 0
+    }
+
+    pub fn set_summon_ray_flag(&mut self, val: bool) {
+        if self.g_event_global.len() > 193 {
+            self.g_event_global[193] = if val { 1 } else { 0 };
+        }
+    }
+
+    pub fn summon_all_long(&self) -> bool {
+        self.g_event_global.get(207).copied().unwrap_or(0) != 0
+    }
+
+    pub fn set_summon_all_long(&mut self, val: bool) {
+        if self.g_event_global.len() > 207 {
+            self.g_event_global[207] = if val { 1 } else { 0 };
+        }
+    }
+
+    pub fn tonberry_count(&self) -> u8 {
+        self.g_event_global.get(192).copied().unwrap_or(0)
+    }
+
+    pub fn set_tonberry_count(&mut self, val: u8) {
+        if self.g_event_global.len() > 192 {
+            self.g_event_global[192] = val;
+        }
+    }
+
+    pub fn chocobo_ability(&self) -> u8 {
+        self.g_event_global.get(191).copied().unwrap_or(0)
+    }
+
+    pub fn set_chocobo_ability(&mut self, val: u8) {
+        if self.g_event_global.len() > 191 {
+            self.g_event_global[191] = val;
+        }
+    }
+
+    pub fn chocobo_ability_name(&self) -> &'static str {
+        match self.chocobo_ability() {
+            0 => "Yellow (Field Chocobo)",
+            1 => "Light Blue (Reef — Can cross shallow water/streams)",
+            2 => "Red (Mountain — Can climb cliffs & mountain ranges)",
+            3 => "Dark Blue (Ocean — Can cross deep oceans)",
+            4 => "Gold (Sky — Flight from forests & Chocobo's Paradise)",
+            _ => "Fat Chocobo (Paradise Master)",
+        }
+    }
+
+    pub fn chocographs_found_count(&self) -> u32 {
+        let b0 = self.g_event_global.get(187).copied().unwrap_or(0);
+        let b1 = self.g_event_global.get(188).copied().unwrap_or(0);
+        let b2 = self.g_event_global.get(189).copied().unwrap_or(0);
+        (b0.count_ones() + b1.count_ones() + b2.count_ones()) as u32
+    }
+
+    pub fn chocographs_opened_count(&self) -> u32 {
+        let b0 = self.g_event_global.get(184).copied().unwrap_or(0);
+        let b1 = self.g_event_global.get(185).copied().unwrap_or(0);
+        let b2 = self.g_event_global.get(186).copied().unwrap_or(0);
+        (b0.count_ones() + b1.count_ones() + b2.count_ones()) as u32
+    }
+
+    pub fn unlock_all_chocographs(&mut self) {
+        if self.g_event_global.len() >= 192 {
+            self.g_event_global[184] = 0xFF;
+            self.g_event_global[185] = 0xFF;
+            self.g_event_global[186] = 0xFF;
+            self.g_event_global[187] = 0xFF;
+            self.g_event_global[188] = 0xFF;
+            self.g_event_global[189] = 0xFF;
+            self.g_event_global[191] = 4; // Gold Chocobo
+        }
+    }
+
+    pub fn treasure_hunter_points(&self) -> u32 {
+        let mut pts = 0u32;
+        let len = self.g_event_global.len();
+        for idx in 896..=960.min(len.saturating_sub(1)) {
+            pts += self.g_event_global[idx].count_ones();
+        }
+        for idx in 966..=975.min(len.saturating_sub(1)) {
+            pts += self.g_event_global[idx].count_ones();
+        }
+        for idx in 182..=186.min(len.saturating_sub(1)) {
+            pts += 2 * self.g_event_global[idx].count_ones();
+        }
+        pts
+    }
+
+    pub fn treasure_hunter_rank(&self) -> &'static str {
+        let pts = self.treasure_hunter_points();
+        if pts < 200 {
+            "Rank H (Novice Explorer)"
+        } else if pts < 220 {
+            "Rank G (Wandering Seeker)"
+        } else if pts < 240 {
+            "Rank F (Adventurer)"
+        } else if pts < 260 {
+            "Rank E (Treasure Scavenger)"
+        } else if pts < 280 {
+            "Rank D (Skilled Hunter)"
+        } else if pts < 300 {
+            "Rank C (Expert Treasure Hunter)"
+        } else if pts < 320 {
+            "Rank B (Master Explorer)"
+        } else if pts < 340 {
+            "Rank A (Grandmaster of Secrets)"
+        } else {
+            "Rank S (King of Treasure Hunters)"
+        }
+    }
+
+    pub fn max_treasure_hunter_points(&mut self) {
+        if self.g_event_global.len() >= 976 {
+            for idx in 896..=960 {
+                self.g_event_global[idx] = 0xFF;
+            }
+            for idx in 966..=975 {
+                self.g_event_global[idx] = 0xFF;
+            }
+            for idx in 182..=186 {
+                self.g_event_global[idx] = 0xFF;
+            }
+        }
+    }
+
+    pub fn ate_viewed_count(&self) -> usize {
+        let mut cnt = 0;
+        for i in 0..83.min(self.ate_check_array.len()) {
+            if self.ate_check_array[i] == 1 && i != 6 && i != 7 && i != 14 {
+                cnt += 1;
+            }
+        }
+        cnt
+    }
+
+    pub fn total_ate_viewed_raw(&self) -> usize {
+        self.ate_check_array.iter().filter(|&&v| v != 0).count()
+    }
+
+    pub fn set_all_ates_viewed(&mut self) {
+        for v in &mut self.ate_check_array {
+            *v = 1;
+        }
+    }
 }
+
+/// Metadata describing canonical Active Time Events (ATE).
+#[derive(Debug, Clone, Copy)]
+pub struct CanonAteInfo {
+    pub id: usize,
+    pub title: &'static str,
+    pub location: &'static str,
+    pub disc: u8,
+}
+
+pub const CANON_ATES: [CanonAteInfo; 83] = [
+    CanonAteInfo { id: 0, title: "Teach me, Mogster! (Forest)", location: "Evil Forest", disc: 1 },
+    CanonAteInfo { id: 1, title: "Forest Keeper", location: "Evil Forest", disc: 1 },
+    CanonAteInfo { id: 2, title: "Time Flies", location: "Evil Forest", disc: 1 },
+    CanonAteInfo { id: 3, title: "Escape from Evil Forest", location: "Evil Forest", disc: 1 },
+    CanonAteInfo { id: 4, title: "Teach me, Mogster! (My First Synthesis)", location: "Ice Cavern", disc: 1 },
+    CanonAteInfo { id: 5, title: "Dagger's Soliloquy", location: "Village of Dali", disc: 1 },
+    CanonAteInfo { id: 6, title: "Cat's Eye", location: "Village of Dali", disc: 1 },
+    CanonAteInfo { id: 7, title: "Cat's Eye 2", location: "Village of Dali", disc: 1 },
+    CanonAteInfo { id: 8, title: "Dagger Tries Harder", location: "Village of Dali", disc: 1 },
+    CanonAteInfo { id: 9, title: "Queen Brahne's Steiner", location: "Village of Dali", disc: 1 },
+    CanonAteInfo { id: 10, title: "Knight Steiner", location: "Village of Dali", disc: 1 },
+    CanonAteInfo { id: 11, title: "Vivi's Shopping", location: "Village of Dali", disc: 1 },
+    CanonAteInfo { id: 12, title: "Steam Engine", location: "Cargo Ship", disc: 1 },
+    CanonAteInfo { id: 13, title: "Teach me, Mogster! (Card Game)", location: "Lindblum", disc: 1 },
+    CanonAteInfo { id: 14, title: "Small Town Memories", location: "Lindblum", disc: 1 },
+    CanonAteInfo { id: 15, title: "What Did You See?", location: "Lindblum", disc: 1 },
+    CanonAteInfo { id: 16, title: "Festival of the Hunt Begins", location: "Lindblum", disc: 1 },
+    CanonAteInfo { id: 17, title: "Zidane's Hunting Technique", location: "Lindblum", disc: 1 },
+    CanonAteInfo { id: 18, title: "Vivi's Hunting Technique", location: "Lindblum", disc: 1 },
+    CanonAteInfo { id: 19, title: "Freya's Hunting Technique", location: "Lindblum", disc: 1 },
+    CanonAteInfo { id: 20, title: "Teach me, Mogster! (From the Brink)", location: "Gizamaluke's Grotto", disc: 1 },
+    CanonAteInfo { id: 21, title: "Steiner and Dagger at South Gate", location: "South Gate (Bohden)", disc: 1 },
+    CanonAteInfo { id: 22, title: "Dagger's Letter", location: "South Gate (Bohden)", disc: 1 },
+    CanonAteInfo { id: 23, title: "Burmecia's Soldiers", location: "Burmecia", disc: 1 },
+    CanonAteInfo { id: 24, title: "Steiner's Anger", location: "South Gate (Summit)", disc: 2 },
+    CanonAteInfo { id: 25, title: "Marcus's Disappointment", location: "South Gate (Summit)", disc: 2 },
+    CanonAteInfo { id: 26, title: "Blank's Advice", location: "South Gate (Summit)", disc: 2 },
+    CanonAteInfo { id: 27, title: "Gargan Roo's Secret", location: "Treno", disc: 2 },
+    CanonAteInfo { id: 28, title: "Cleyra's Sandstorm Stops", location: "Cleyra Settlement", disc: 2 },
+    CanonAteInfo { id: 29, title: "Antlion Awakens", location: "Cleyra Settlement", disc: 2 },
+    CanonAteInfo { id: 30, title: "Cleyra's Defense", location: "Cleyra Settlement", disc: 2 },
+    CanonAteInfo { id: 31, title: "Alexandria's Trap", location: "Alexandria Castle", disc: 2 },
+    CanonAteInfo { id: 32, title: "Beatrix's Doubts", location: "Alexandria Castle", disc: 2 },
+    CanonAteInfo { id: 33, title: "Marcus and Blank", location: "Alexandria Castle", disc: 2 },
+    CanonAteInfo { id: 34, title: "Zorn and Thorn's Secret", location: "Alexandria Castle", disc: 2 },
+    CanonAteInfo { id: 35, title: "Steiner and Beatrix", location: "Alexandria Castle", disc: 2 },
+    CanonAteInfo { id: 36, title: "Escape from Alexandria", location: "Alexandria Castle", disc: 2 },
+    CanonAteInfo { id: 37, title: "Fossil Roo's Exit", location: "Fossil Roo", disc: 2 },
+    CanonAteInfo { id: 38, title: "Quina's Digging", location: "Conde Petie", disc: 2 },
+    CanonAteInfo { id: 39, title: "Quina's Feast", location: "Conde Petie", disc: 2 },
+    CanonAteInfo { id: 40, title: "Conde Petie Entrance", location: "Conde Petie", disc: 2 },
+    CanonAteInfo { id: 41, title: "Vivi and the Dwarves", location: "Conde Petie", disc: 2 },
+    CanonAteInfo { id: 42, title: "Quina and the Dwarves", location: "Conde Petie", disc: 2 },
+    CanonAteInfo { id: 43, title: "Conde Petie Sanctuary", location: "Conde Petie", disc: 2 },
+    CanonAteInfo { id: 44, title: "The Ceremony", location: "Mountain Path", disc: 2 },
+    CanonAteInfo { id: 45, title: "Madain Sari's Ruins", location: "Madain Sari", disc: 2 },
+    CanonAteInfo { id: 46, title: "Eiko's Kitchen", location: "Madain Sari", disc: 2 },
+    CanonAteInfo { id: 47, title: "Eiko's Feelings", location: "Madain Sari", disc: 2 },
+    CanonAteInfo { id: 48, title: "Iifa Tree's Roots", location: "Iifa Tree", disc: 2 },
+    CanonAteInfo { id: 49, title: "Soulcage Awakens", location: "Iifa Tree", disc: 2 },
+    CanonAteInfo { id: 50, title: "Mist Flow", location: "Iifa Tree", disc: 2 },
+    CanonAteInfo { id: 51, title: "Alexandria's Demise", location: "Alexandria", disc: 2 },
+    CanonAteInfo { id: 52, title: "Brahne's Last Words", location: "Alexandria Harbor", disc: 2 },
+    CanonAteInfo { id: 53, title: "Coronation of Garnet", location: "Alexandria Castle", disc: 3 },
+    CanonAteInfo { id: 54, title: "Treno Card Tournament Round 1", location: "Treno Stadium", disc: 3 },
+    CanonAteInfo { id: 55, title: "Treno Card Tournament Round 2", location: "Treno Stadium", disc: 3 },
+    CanonAteInfo { id: 56, title: "Treno Card Tournament Finals", location: "Treno Stadium", disc: 3 },
+    CanonAteInfo { id: 57, title: "Eiko in Treno", location: "Treno Streets", disc: 3 },
+    CanonAteInfo { id: 58, title: "Vivi Visits Home", location: "Treno Slums", disc: 3 },
+    CanonAteInfo { id: 59, title: "Doctor Tot's Research", location: "Treno Tower", disc: 3 },
+    CanonAteInfo { id: 60, title: "Kuja's Arrival", location: "Alexandria Sky", disc: 3 },
+    CanonAteInfo { id: 61, title: "Alexander's Summoning", location: "Alexandria Castle", disc: 3 },
+    CanonAteInfo { id: 62, title: "Bahamut vs Alexander", location: "Alexandria Castle", disc: 3 },
+    CanonAteInfo { id: 63, title: "Invincible Strikes", location: "Alexandria Castle", disc: 3 },
+    CanonAteInfo { id: 64, title: "Lindblum in Ruins", location: "Lindblum City", disc: 3 },
+    CanonAteInfo { id: 65, title: "Cid's Error", location: "Lindblum Castle", disc: 3 },
+    CanonAteInfo { id: 66, title: "Hilda Garde 3 Launch", location: "Lindblum Dock", disc: 3 },
+    CanonAteInfo { id: 67, title: "Desert Palace Trap", location: "Desert Palace", disc: 3 },
+    CanonAteInfo { id: 68, title: "Oeilvert Anti-Magic", location: "Oeilvert", disc: 3 },
+    CanonAteInfo { id: 69, title: "Gulug Volcano Lava", location: "Mount Gulug", disc: 3 },
+    CanonAteInfo { id: 70, title: "Hilda's Return", location: "Lindblum Castle", disc: 3 },
+    CanonAteInfo { id: 71, title: "Ipsen's Logic", location: "Ipsen's Castle", disc: 3 },
+    CanonAteInfo { id: 72, title: "Four Shrines Defense", location: "World Shrines", disc: 3 },
+    CanonAteInfo { id: 73, title: "Terra's Entrance", location: "Shimmering Island", disc: 3 },
+    CanonAteInfo { id: 74, title: "Bran Bal's Souls", location: "Bran Bal", disc: 3 },
+    CanonAteInfo { id: 75, title: "Pandemonium Corridor", location: "Pandemonium", disc: 3 },
+    CanonAteInfo { id: 76, title: "Silver Dragon Assault", location: "Invincible Bridge", disc: 4 },
+    CanonAteInfo { id: 77, title: "Memoria Gateway", location: "Memoria Entrance", disc: 4 },
+    CanonAteInfo { id: 78, title: "Crystal World", location: "Origin of Life", disc: 4 },
+    CanonAteInfo { id: 79, title: "No Talking", location: "Alexandria Alley", disc: 3 },
+    CanonAteInfo { id: 80, title: "Artemicion's Letter", location: "Mognet Central", disc: 4 },
+    CanonAteInfo { id: 81, title: "Morrid's Coffee", location: "Observatory Mountain", disc: 3 },
+    CanonAteInfo { id: 82, title: "Queen Stella's Stella", location: "Treno Mansion", disc: 3 },
+];
 
 fn set_child_scalar(parent: &mut SimpleJsonNode, key: &str, val: String) {
     if let Some(child) = parent.get_mut(key) {
