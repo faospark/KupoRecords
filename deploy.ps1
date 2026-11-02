@@ -35,6 +35,11 @@ if (Test-Path $GameRoot) {
     if (Test-Path $TargetExe) {
         Remove-Item $TargetExe -Force -ErrorAction SilentlyContinue
     }
-    Copy-Item -Path $BinarySource -Destination $TargetExe -Force
-    Write-Host "Deployed binary to: $TargetExe ($(Get-Item $TargetExe | Select-Object -ExpandProperty Length) bytes)" -ForegroundColor Green
+    try {
+        New-Item -ItemType SymbolicLink -Path $TargetExe -Target $BinarySource -ErrorAction Stop | Out-Null
+        Write-Host "Created SymbolicLink: $TargetExe -> $BinarySource" -ForegroundColor Green
+    } catch {
+        Copy-Item -Path $BinarySource -Destination $TargetExe -Force
+        Write-Host "Copied binary to: $TargetExe" -ForegroundColor Yellow
+    }
 }
