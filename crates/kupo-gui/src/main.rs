@@ -2806,21 +2806,26 @@ impl eframe::App for KupoApp {
                                     if let Some(&(c_idx, slot_no, serial_no, ref name, level)) =
                                         member
                                     {
-                                        // 1. Drag Grip ⠿
-                                        let (grip_rect, grip_resp) = ui.allocate_exact_size(Vec2::new(12.0, 42.0), Sense::drag());
-                                        ui.painter().text(
-                                            grip_rect.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            "⠿",
-                                            FontId::proportional(14.0),
-                                            if is_drag_source { p.accent_gold } else { p.text_secondary },
+                                        // 1. Bench button on the far right
+                                        let mut bench_clicked = false;
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                if ui
+                                                    .button("Bench")
+                                                    .on_hover_text(
+                                                        "Remove from Active Party to Reserve Roster",
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    bench_clicked = true;
+                                                }
+                                            },
                                         );
-                                        if grip_resp.drag_started() {
-                                            start_drag_item = Some(DraggedPartyItem::ActiveSlot(p_idx));
-                                        }
 
-                                        // 2. Info area with click-to-select and drag-to-reorder
-                                        let info_resp = ui.horizontal(|ui| {
+                                        // 2. Entire card body is draggable & clickable
+                                        let card_body = ui.horizontal(|ui| {
+                                            ui.set_width(ui.available_width());
                                             draw_portrait(
                                                 ui,
                                                 &self.mod_env,
@@ -2855,36 +2860,23 @@ impl eframe::App for KupoApp {
                                             });
                                         }).response;
 
-                                        let info_interact = ui.interact(
-                                            info_resp.rect,
-                                            Id::new(("active_info_drag_click", p_idx)),
+                                        let interact = ui.interact(
+                                            card_body.rect,
+                                            Id::new(("active_card_drag_click", p_idx)),
                                             Sense::click_and_drag(),
                                         );
-                                        if info_interact.clicked() {
+                                        if interact.hovered() && self.dragging_party_item.is_none() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                                        }
+                                        if interact.clicked() {
                                             select_char = Some(c_idx);
                                         }
-                                        if info_interact.drag_started() {
+                                        if interact.drag_started() {
                                             start_drag_item = Some(DraggedPartyItem::ActiveSlot(p_idx));
                                         }
-
-                                        // 3. Action buttons
-                                        ui.with_layout(
-                                            Layout::right_to_left(Align::Center),
-                                            |ui| {
-                                                if ui
-                                                    .button("Bench")
-                                                    .on_hover_text(
-                                                        "Remove from Active Party to Reserve Roster",
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    remove_party_slot = Some(p_idx);
-                                                }
-                                                if ui.button("Edit").clicked() {
-                                                    select_char = Some(c_idx);
-                                                }
-                                            },
-                                        );
+                                        if bench_clicked {
+                                            remove_party_slot = Some(p_idx);
+                                        }
                                     } else {
                                         draw_sprite_portrait(
                                             ui,
@@ -2903,7 +2895,7 @@ impl eframe::App for KupoApp {
                                             );
                                             ui.label(
                                                 RichText::new(
-                                                    "Drag here or click '+ Party' below",
+                                                    "Drop benched character here",
                                                 )
                                                 .size(10.0)
                                                 .color(p.accent_cyan),
@@ -3000,21 +2992,26 @@ impl eframe::App for KupoApp {
                                     .outer_margin(Margin::symmetric(0.0, 1.5))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
-                                            // 1. Drag Grip ⠿
-                                            let (grip_rect, grip_resp) = ui.allocate_exact_size(Vec2::new(12.0, 42.0), Sense::drag());
-                                            ui.painter().text(
-                                                grip_rect.center(),
-                                                egui::Align2::CENTER_CENTER,
-                                                "⠿",
-                                                FontId::proportional(14.0),
-                                                if is_this_reserve_dragged { p.accent_gold } else { p.text_secondary },
+                                            // 1. Action button (+ Party) on far right
+                                            let mut plus_party_clicked = false;
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    if ui
+                                                        .button("+ Party")
+                                                        .on_hover_text(
+                                                            "Move character into Active Party (fills next empty slot or replaces slot 4)",
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        plus_party_clicked = true;
+                                                    }
+                                                },
                                             );
-                                            if grip_resp.drag_started() {
-                                                start_drag_item = Some(DraggedPartyItem::ReserveChar(*slot_no, *idx));
-                                            }
 
-                                            // 2. Info area with click-to-select and drag-to-party
-                                            let info_resp = ui.horizontal(|ui| {
+                                            // 2. Entire card body is draggable & clickable
+                                            let card_body = ui.horizontal(|ui| {
+                                                ui.set_width(ui.available_width());
                                                 draw_portrait(
                                                     ui,
                                                     &self.mod_env,
@@ -3041,33 +3038,23 @@ impl eframe::App for KupoApp {
                                                 });
                                             }).response;
 
-                                            let info_interact = ui.interact(
-                                                info_resp.rect,
-                                                Id::new(("reserve_info_drag_click", *idx)),
+                                            let interact = ui.interact(
+                                                card_body.rect,
+                                                Id::new(("reserve_card_drag_click", *idx)),
                                                 Sense::click_and_drag(),
                                             );
-                                            if info_interact.clicked() {
+                                            if interact.hovered() && self.dragging_party_item.is_none() {
+                                                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                                            }
+                                            if interact.clicked() {
                                                 select_char = Some(*idx);
                                             }
-                                            if info_interact.drag_started() {
+                                            if interact.drag_started() {
                                                 start_drag_item = Some(DraggedPartyItem::ReserveChar(*slot_no, *idx));
                                             }
-
-                                            // 3. Action button (+ Party)
-                                            ui.with_layout(
-                                                Layout::right_to_left(Align::Center),
-                                                |ui| {
-                                                    if ui
-                                                        .button("+ Party")
-                                                        .on_hover_text(
-                                                            "Move character into Active Party (fills next empty slot or replaces slot 4)",
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        add_to_party_cid = Some((*slot_no, *idx));
-                                                    }
-                                                },
-                                            );
+                                            if plus_party_clicked {
+                                                add_to_party_cid = Some((*slot_no, *idx));
+                                            }
                                         });
                                     });
                             }
