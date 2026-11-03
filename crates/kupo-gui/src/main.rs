@@ -2773,7 +2773,7 @@ impl eframe::App for KupoApp {
                                 p.mem_card_fill
                             })
                             .stroke(Stroke::new(
-                                1.0,
+                                1.0_f32,
                                 if is_selected {
                                     BORDER_ACTIVE
                                 } else {
@@ -2788,43 +2788,57 @@ impl eframe::App for KupoApp {
                                     if let Some(&(c_idx, slot_no, serial_no, ref name, level)) =
                                         member
                                     {
-                                        draw_portrait(
-                                            ui,
-                                            &self.mod_env,
-                                            &self.portrait_textures,
-                                            slot_no,
-                                            serial_no,
-                                            Vec2::new(30.0, 42.0),
-                                        );
-                                        ui.vertical(|ui| {
-                                            ui.horizontal(|ui| {
+                                        let info_resp = ui.horizontal(|ui| {
+                                            draw_portrait(
+                                                ui,
+                                                &self.mod_env,
+                                                &self.portrait_textures,
+                                                slot_no,
+                                                serial_no,
+                                                Vec2::new(30.0, 42.0),
+                                            );
+                                            ui.vertical(|ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        RichText::new(format!("P{}:", p_idx + 1))
+                                                          .size(11.0)
+                                                          .color(ACCENT_GOLD)
+                                                          .strong(),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(name)
+                                                          .size(12.5)
+                                                          .color(TEXT_PRIMARY)
+                                                          .strong(),
+                                                    );
+                                                });
                                                 ui.label(
-                                                    RichText::new(format!("P{}:", p_idx + 1))
-                                                        .size(11.0)
-                                                        .color(ACCENT_GOLD)
-                                                        .strong(),
-                                                );
-                                                ui.label(
-                                                    RichText::new(name)
-                                                        .size(12.5)
-                                                        .color(TEXT_PRIMARY)
-                                                        .strong(),
+                                                    RichText::new(format!(
+                                                        "Lv.{:02} | ID {:02}",
+                                                        level, slot_no
+                                                    ))
+                                                    .size(10.5)
+                                                    .color(TEXT_SECONDARY),
                                                 );
                                             });
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "Lv.{:02} | ID {:02}",
-                                                    level, slot_no
-                                                ))
-                                                .size(10.5)
-                                                .color(TEXT_SECONDARY),
-                                            );
-                                        });
+                                        }).response;
+
+                                        if ui
+                                            .interact(
+                                                info_resp.rect,
+                                                Id::new(("active_info_click", p_idx)),
+                                                Sense::click(),
+                                            )
+                                            .clicked()
+                                        {
+                                            select_char = Some(c_idx);
+                                        }
+
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
                                                 if ui
-                                                    .small_button("Bench")
+                                                    .button("Bench")
                                                     .on_hover_text(
                                                         "Remove from Active Party to Reserve Roster",
                                                     )
@@ -2832,7 +2846,7 @@ impl eframe::App for KupoApp {
                                                 {
                                                     remove_party_slot = Some(p_idx);
                                                 }
-                                                if ui.small_button("Edit").clicked() {
+                                                if ui.button("Edit").clicked() {
                                                     select_char = Some(c_idx);
                                                 }
                                             },
@@ -2864,23 +2878,15 @@ impl eframe::App for KupoApp {
                                     }
                                 });
                             });
-
-                        if let Some(&(c_idx, _, _, _, _)) = member {
-                            if ui
-                                .interact(
-                                    card.response.rect,
-                                    Id::new(("active_party_card_click", p_idx)),
-                                    Sense::click(),
-                                )
-                                .clicked()
-                            {
-                                select_char = Some(c_idx);
-                            }
-                        }
                     }
 
                     if let Some(slot_to_clear) = remove_party_slot {
+                        let cleared_cid = ed.party_slots[slot_to_clear];
                         ed.party_slots[slot_to_clear] = 255;
+                        if let Some(ch) = ed.characters.iter_mut().find(|c| c.slot_no == cleared_cid) {
+                            ch.party = 0;
+                        }
+                        ui.ctx().request_repaint();
                     }
 
                     ui.add_space(8.0);
@@ -2895,7 +2901,7 @@ impl eframe::App for KupoApp {
 
                     Frame::none()
                         .fill(p.van_header_fill)
-                        .stroke(Stroke::new(1.0, BORDER_COLOR))
+                        .stroke(Stroke::new(1.0_f32, BORDER_COLOR))
                         .rounding(2.0)
                         .inner_margin(Margin::symmetric(6.0, 4.0))
                         .show(ui, |ui| {
@@ -2919,10 +2925,10 @@ impl eframe::App for KupoApp {
                         .show(ui, |ui| {
                             for (idx, slot_no, serial_no, name, level) in &reserve_chars {
                                 let selected = self.selected_char_idx == *idx;
-                                let row = Frame::none()
+                                let _row = Frame::none()
                                     .fill(if selected { BG_SELECTED } else { BG_SURFACE })
                                     .stroke(Stroke::new(
-                                        1.0,
+                                        1.0_f32,
                                         if selected {
                                             BORDER_ACTIVE
                                         } else {
@@ -2934,37 +2940,51 @@ impl eframe::App for KupoApp {
                                     .outer_margin(Margin::symmetric(0.0, 1.5))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
-                                            draw_portrait(
-                                                ui,
-                                                &self.mod_env,
-                                                &self.portrait_textures,
-                                                *slot_no,
-                                                *serial_no,
-                                                Vec2::new(30.0, 42.0),
-                                            );
-                                            ui.vertical(|ui| {
-                                                ui.label(
-                                                    RichText::new(name)
-                                                        .size(12.5)
-                                                        .color(TEXT_PRIMARY)
-                                                        .strong(),
+                                            let info_resp = ui.horizontal(|ui| {
+                                                draw_portrait(
+                                                    ui,
+                                                    &self.mod_env,
+                                                    &self.portrait_textures,
+                                                    *slot_no,
+                                                    *serial_no,
+                                                    Vec2::new(30.0, 42.0),
                                                 );
-                                                ui.label(
-                                                    RichText::new(format!(
-                                                        "Lv.{:02} | ID {:02}",
-                                                        level, slot_no
-                                                    ))
-                                                    .size(10.5)
-                                                    .color(TEXT_SECONDARY),
-                                                );
-                                            });
+                                                ui.vertical(|ui| {
+                                                    ui.label(
+                                                        RichText::new(name)
+                                                            .size(12.5)
+                                                            .color(TEXT_PRIMARY)
+                                                            .strong(),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "Lv.{:02} | ID {:02}",
+                                                            level, slot_no
+                                                        ))
+                                                        .size(10.5)
+                                                        .color(TEXT_SECONDARY),
+                                                    );
+                                                });
+                                            }).response;
+
+                                            if ui
+                                                .interact(
+                                                    info_resp.rect,
+                                                    Id::new(("reserve_info_click", *idx)),
+                                                    Sense::click(),
+                                                )
+                                                .clicked()
+                                            {
+                                                select_char = Some(*idx);
+                                            }
+
                                             ui.with_layout(
                                                 Layout::right_to_left(Align::Center),
                                                 |ui| {
                                                     if ui
-                                                        .small_button("+ Party")
+                                                        .button("+ Party")
                                                         .on_hover_text(
-                                                            "Move character into Active Party",
+                                                            "Move character into Active Party (fills next empty slot or replaces slot 4)",
                                                         )
                                                         .clicked()
                                                     {
@@ -2974,17 +2994,6 @@ impl eframe::App for KupoApp {
                                             );
                                         });
                                     });
-
-                                if ui
-                                    .interact(
-                                        row.response.rect,
-                                        Id::new(("reserve_roster_item", *idx)),
-                                        Sense::click(),
-                                    )
-                                    .clicked()
-                                {
-                                    select_char = Some(*idx);
-                                }
                             }
                         });
 
@@ -2995,12 +3004,21 @@ impl eframe::App for KupoApp {
                         {
                             ed.party_slots[empty_pos] = cid;
                         } else {
+                            let old_cid = ed.party_slots[3];
                             ed.party_slots[3] = cid;
+                            if let Some(old_ch) = ed.characters.iter_mut().find(|c| c.slot_no == old_cid) {
+                                old_ch.party = 0;
+                            }
+                        }
+                        if let Some(new_ch) = ed.characters.iter_mut().find(|c| c.slot_no == cid) {
+                            new_ch.party = 1;
                         }
                         self.selected_char_idx = char_idx;
+                        ui.ctx().request_repaint();
                     }
                     if let Some(c_idx) = select_char {
                         self.selected_char_idx = c_idx;
+                        ui.ctx().request_repaint();
                     }
                 });
         }
