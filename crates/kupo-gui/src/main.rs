@@ -42,6 +42,12 @@ pub enum AppFontFamily {
     Custom,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraggedPartyItem {
+    ActiveSlot(usize),
+    ReserveChar(i32, usize), // (slot_no, char_idx)
+}
+
 fn default_ui_scale() -> f32 {
     1.0
 }
@@ -456,6 +462,7 @@ struct KupoApp {
     active_tab: EditorTab,
     char_sub_tab: CharSubTab,
     selected_char_idx: usize,
+    dragging_party_item: Option<DraggedPartyItem>,
 
     selected_mod_idx: usize,
     mod_inspector_tab: ModInspectorTab,
@@ -622,6 +629,7 @@ impl KupoApp {
             active_tab: EditorTab::Characters,
             char_sub_tab: CharSubTab::StatsAndEquipment,
             selected_char_idx: 0,
+            dragging_party_item: None,
             selected_mod_idx: 0,
             mod_inspector_tab: ModInspectorTab::SubMods,
             mod_search: String::new(),
@@ -2756,6 +2764,12 @@ impl eframe::App for KupoApp {
                         });
                     ui.add_space(3.0);
 
+                    let mouse_pos = ctx.pointer_latest_pos();
+                    let is_releasing = ctx.input(|i| i.pointer.any_released());
+                    let mut drop_onto_slot: Option<usize> = None;
+                    let mut drop_onto_bench = false;
+                    let mut start_drag_item: Option<DraggedPartyItem> = None;
+
                     let mut select_char: Option<usize> = None;
                     let mut remove_party_slot: Option<usize> = None;
 
@@ -2766,21 +2780,25 @@ impl eframe::App for KupoApp {
                             .map(|(c_idx, _, _, _, _)| *c_idx == self.selected_char_idx)
                             .unwrap_or(false);
 
+                        let is_drag_source = self.dragging_party_item == Some(DraggedPartyItem::ActiveSlot(p_idx));
+
                         let card = Frame::none()
                             .fill(if is_selected {
                                 BG_SELECTED
+                            } else if is_drag_source {
+                                p.bg_root
                             } else {
                                 p.mem_card_fill
                             })
                             .stroke(Stroke::new(
-                                1.0_f32,
+                                if is_selected { 1.5_f32 } else { 1.0_f32 },
                                 if is_selected {
                                     BORDER_ACTIVE
                                 } else {
                                     p.mem_card_stroke
                                 },
                             ))
-                            .rounding(2.0)
+                            .rounding(3.0)
                             .inner_margin(Margin::symmetric(6.0, 4.0))
                             .outer_margin(Margin::symmetric(0.0, 1.5))
                             .show(ui, |ui| {
@@ -2788,6 +2806,20 @@ impl eframe::App for KupoApp {
                                     if let Some(&(c_idx, slot_no, serial_no, ref name, level)) =
                                         member
                                     {
+                                        // 1. Drag Grip ⠿
+                                        let (grip_rect, grip_resp) = ui.allocate_exact_size(Vec2::new(12.0, 42.0), Sense::drag());
+                                        ui.painter().text(
+                                            grip_rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            "⠿",
+                                            FontId::proportional(14.0),
+                                            if is_drag_source { p.accent_gold } else { p.text_secondary },
+                                        );
+                                        if grip_resp.drag_started() {
+                                            start_drag_item = Some(DraggedPartyItem::ActiveSlot(p_idx));
+                                        }
+
+                                        // 2. Info area with click-to-select and drag-to-reorder
                                         let info_resp = ui.horizontal(|ui| {
                                             draw_portrait(
                                                 ui,
@@ -2823,17 +2855,19 @@ impl eframe::App for KupoApp {
                                             });
                                         }).response;
 
-                                        if ui
-                                            .interact(
-                                                info_resp.rect,
-                                                Id::new(("active_info_click", p_idx)),
-                                                Sense::click(),
-                                            )
-                                            .clicked()
-                                        {
+                                        let info_interact = ui.interact(
+                                            info_resp.rect,
+                                            Id::new(("active_info_drag_click", p_idx)),
+                                            Sense::click_and_drag(),
+                                        );
+                                        if info_interact.clicked() {
                                             select_char = Some(c_idx);
                                         }
+                                        if info_interact.drag_started() {
+                                            start_drag_item = Some(DraggedPartyItem::ActiveSlot(p_idx));
+                                        }
 
+                                        // 3. Action buttons
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
@@ -2869,15 +2903,31 @@ impl eframe::App for KupoApp {
                                             );
                                             ui.label(
                                                 RichText::new(
-                                                    "Click '+ Party' on a Reserve member below",
+                                                    "Drag here or click '+ Party' below",
                                                 )
                                                 .size(10.0)
-                                                .color(TEXT_SECONDARY),
+                                                .color(p.accent_cyan),
                                             );
                                         });
                                     }
                                 });
                             });
+
+                        // Highlight slot if hovered by dragged item
+                        if self.dragging_party_item.is_some() && !is_drag_source {
+                            if let Some(pos) = mouse_pos {
+                                if card.response.rect.contains(pos) {
+                                    ui.painter().rect_stroke(
+                                        card.response.rect,
+                                        3.0,
+                                        Stroke::new(2.0_f32, p.accent_gold),
+                                    );
+                                    if is_releasing {
+                                        drop_onto_slot = Some(p_idx);
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if let Some(slot_to_clear) = remove_party_slot {
@@ -2919,17 +2969,27 @@ impl eframe::App for KupoApp {
 
                     let mut add_to_party_cid: Option<(i32, usize)> = None;
 
-                    ScrollArea::vertical()
+                    let scroll_resp = ScrollArea::vertical()
                         .id_salt("reserve_roster_scroll")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             for (idx, slot_no, serial_no, name, level) in &reserve_chars {
                                 let selected = self.selected_char_idx == *idx;
+                                let is_this_reserve_dragged = self.dragging_party_item == Some(DraggedPartyItem::ReserveChar(*slot_no, *idx));
+
                                 let _row = Frame::none()
-                                    .fill(if selected { BG_SELECTED } else { BG_SURFACE })
+                                    .fill(if is_this_reserve_dragged {
+                                        p.bg_root
+                                    } else if selected {
+                                        BG_SELECTED
+                                    } else {
+                                        BG_SURFACE
+                                    })
                                     .stroke(Stroke::new(
                                         1.0_f32,
-                                        if selected {
+                                        if is_this_reserve_dragged {
+                                            p.accent_gold
+                                        } else if selected {
                                             BORDER_ACTIVE
                                         } else {
                                             BORDER_COLOR
@@ -2940,6 +3000,20 @@ impl eframe::App for KupoApp {
                                     .outer_margin(Margin::symmetric(0.0, 1.5))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
+                                            // 1. Drag Grip ⠿
+                                            let (grip_rect, grip_resp) = ui.allocate_exact_size(Vec2::new(12.0, 42.0), Sense::drag());
+                                            ui.painter().text(
+                                                grip_rect.center(),
+                                                egui::Align2::CENTER_CENTER,
+                                                "⠿",
+                                                FontId::proportional(14.0),
+                                                if is_this_reserve_dragged { p.accent_gold } else { p.text_secondary },
+                                            );
+                                            if grip_resp.drag_started() {
+                                                start_drag_item = Some(DraggedPartyItem::ReserveChar(*slot_no, *idx));
+                                            }
+
+                                            // 2. Info area with click-to-select and drag-to-party
                                             let info_resp = ui.horizontal(|ui| {
                                                 draw_portrait(
                                                     ui,
@@ -2967,17 +3041,19 @@ impl eframe::App for KupoApp {
                                                 });
                                             }).response;
 
-                                            if ui
-                                                .interact(
-                                                    info_resp.rect,
-                                                    Id::new(("reserve_info_click", *idx)),
-                                                    Sense::click(),
-                                                )
-                                                .clicked()
-                                            {
+                                            let info_interact = ui.interact(
+                                                info_resp.rect,
+                                                Id::new(("reserve_info_drag_click", *idx)),
+                                                Sense::click_and_drag(),
+                                            );
+                                            if info_interact.clicked() {
                                                 select_char = Some(*idx);
                                             }
+                                            if info_interact.drag_started() {
+                                                start_drag_item = Some(DraggedPartyItem::ReserveChar(*slot_no, *idx));
+                                            }
 
+                                            // 3. Action button (+ Party)
                                             ui.with_layout(
                                                 Layout::right_to_left(Align::Center),
                                                 |ui| {
@@ -2996,6 +3072,117 @@ impl eframe::App for KupoApp {
                                     });
                             }
                         });
+
+                    // Check drop onto reserve roster to bench active member
+                    if let Some(DraggedPartyItem::ActiveSlot(_)) = self.dragging_party_item {
+                        if let Some(pos) = mouse_pos {
+                            if scroll_resp.inner_rect.contains(pos) {
+                                ui.painter().rect_stroke(
+                                    scroll_resp.inner_rect,
+                                    3.0,
+                                    Stroke::new(2.0_f32, p.accent_blue),
+                                );
+                                if is_releasing {
+                                    drop_onto_bench = true;
+                                }
+                            }
+                        }
+                    }
+
+                    // Handle Drag Initiation
+                    if let Some(drag) = start_drag_item {
+                        self.dragging_party_item = Some(drag);
+                        ui.ctx().request_repaint();
+                    }
+
+                    // Handle Drop Execution
+                    if let Some(target_slot) = drop_onto_slot {
+                        match self.dragging_party_item {
+                            Some(DraggedPartyItem::ActiveSlot(src_slot)) => {
+                                if src_slot != target_slot {
+                                    ed.party_slots.swap(src_slot, target_slot);
+                                    ui.ctx().request_repaint();
+                                }
+                            }
+                            Some(DraggedPartyItem::ReserveChar(cid, char_idx)) => {
+                                let old_cid = ed.party_slots[target_slot];
+                                ed.party_slots[target_slot] = cid;
+                                if old_cid != 255 && old_cid != cid {
+                                    if let Some(old_ch) = ed.characters.iter_mut().find(|c| c.slot_no == old_cid) {
+                                        old_ch.party = 0;
+                                    }
+                                }
+                                if let Some(new_ch) = ed.characters.iter_mut().find(|c| c.slot_no == cid) {
+                                    new_ch.party = 1;
+                                }
+                                self.selected_char_idx = char_idx;
+                                ui.ctx().request_repaint();
+                            }
+                            None => {}
+                        }
+                        self.dragging_party_item = None;
+                    } else if drop_onto_bench {
+                        if let Some(DraggedPartyItem::ActiveSlot(src_slot)) = self.dragging_party_item {
+                            let cleared_cid = ed.party_slots[src_slot];
+                            ed.party_slots[src_slot] = 255;
+                            if let Some(ch) = ed.characters.iter_mut().find(|c| c.slot_no == cleared_cid) {
+                                ch.party = 0;
+                            }
+                            ui.ctx().request_repaint();
+                        }
+                        self.dragging_party_item = None;
+                    } else if is_releasing {
+                        self.dragging_party_item = None;
+                    }
+
+                    // Floating preview badge under cursor while dragging
+                    if let Some(drag_item) = self.dragging_party_item {
+                        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                        if let Some(pos) = mouse_pos {
+                            let preview_text = match drag_item {
+                                DraggedPartyItem::ActiveSlot(p_idx) => {
+                                    let cid = ed.party_slots[p_idx];
+                                    ed.characters.iter().find(|c| c.slot_no == cid)
+                                        .map(|c| format!("P{}: {}", p_idx + 1, c.name))
+                                        .unwrap_or_else(|| format!("P{}: Empty Slot", p_idx + 1))
+                                }
+                                DraggedPartyItem::ReserveChar(cid, _) => {
+                                    ed.characters.iter().find(|c| c.slot_no == cid)
+                                        .map(|c| format!("Reserve: {}", c.name))
+                                        .unwrap_or_else(|| "Reserve Member".to_string())
+                                }
+                            };
+
+                            egui::Area::new(Id::new("floating_party_dnd_badge"))
+                                .fixed_pos(pos + Vec2::new(14.0, 14.0))
+                                .order(egui::Order::Tooltip)
+                                .interactable(false)
+                                .show(ctx, |ui| {
+                                    Frame::none()
+                                        .fill(p.bg_panel)
+                                        .stroke(Stroke::new(1.5_f32, p.accent_gold))
+                                        .rounding(4.0)
+                                        .inner_margin(Margin::symmetric(10.0, 6.0))
+                                        .shadow(egui::epaint::Shadow {
+                                            offset: Vec2::new(0.0, 4.0),
+                                            blur: 8.0,
+                                            spread: 0.0,
+                                            color: Color32::from_black_alpha(180),
+                                        })
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.label(RichText::new("⠿").color(p.accent_gold).size(13.0));
+                                                ui.label(
+                                                    RichText::new(preview_text)
+                                                        .color(p.accent_gold)
+                                                        .strong()
+                                                        .size(12.5),
+                                                );
+                                            });
+                                        });
+                                });
+                        }
+                    }
 
                     if let Some((cid, char_idx)) = add_to_party_cid {
                         // Put into first empty party slot (255 or < 0), or replace slot 3 if full
