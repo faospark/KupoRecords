@@ -3529,6 +3529,186 @@ impl eframe::App for KupoApp {
 // Clean Tab Views (Using TableBuilder for crisp alignment)
 // ---------------------------------------------------------------------------
 impl KupoApp {
+    fn render_character_parameters_and_limits(
+        ui: &mut egui::Ui,
+        ch: &mut kupo_core::model::CharacterRecord,
+        text_secondary: Color32,
+    ) {
+        section_header(ui, "PARAMETERS & STAT GROWTH");
+        egui::ScrollArea::horizontal()
+            .id_source("char_params_scroll")
+            .show(ui, |ui| {
+                egui::Grid::new("char_params_table")
+                    .num_columns(4)
+                    .striped(true)
+                    .spacing([14.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("Parameter").color(text_secondary).strong());
+                        ui.label(
+                            RichText::new("Current / Elem")
+                                .color(text_secondary)
+                                .strong(),
+                        );
+                        ui.label(
+                            RichText::new("Max / Basis").color(text_secondary).strong(),
+                        );
+                        ui.label(
+                            RichText::new("Base / Bonus").color(text_secondary).strong(),
+                        );
+                        ui.end_row();
+
+                        ui.label(RichText::new("HP").strong());
+                        ui.add(egui::DragValue::new(&mut ch.cur_hp).range(0..=999_999));
+                        ui.add(egui::DragValue::new(&mut ch.max_hp).range(1..=999_999));
+                        ui.add(
+                            egui::DragValue::new(&mut ch.basis_max_hp)
+                                .range(1..=999_999)
+                                .prefix("Base: "),
+                        );
+                        ui.end_row();
+
+                        ui.label(RichText::new("MP").strong());
+                        ui.add(egui::DragValue::new(&mut ch.cur_mp).range(0..=99_999));
+                        ui.add(egui::DragValue::new(&mut ch.max_mp).range(0..=99_999));
+                        ui.add(
+                            egui::DragValue::new(&mut ch.basis_max_mp)
+                                .range(0..=99_999)
+                                .prefix("Base: "),
+                        );
+                        ui.end_row();
+
+                        ui.label(RichText::new("Magic Stones").strong());
+                        ui.add(
+                            egui::DragValue::new(&mut ch.cur_capa)
+                                .range(0..=999)
+                                .prefix("Free: "),
+                        );
+                        ui.add(
+                            egui::DragValue::new(&mut ch.max_capa)
+                                .range(0..=999)
+                                .prefix("Max: "),
+                        );
+                        ui.add(
+                            egui::DragValue::new(&mut ch.bonus_cap)
+                                .range(0..=65535)
+                                .prefix("Bonus: "),
+                        );
+                        ui.end_row();
+
+                        ui.label("Speed (DEX)");
+                        ui.add(egui::DragValue::new(&mut ch.elem_dex).range(1..=255));
+                        ui.add(egui::DragValue::new(&mut ch.basis_dex).range(1..=255));
+                        ui.add(egui::DragValue::new(&mut ch.bonus_dex).range(0..=65535));
+                        ui.end_row();
+
+                        ui.label("Strength (STR)");
+                        ui.add(egui::DragValue::new(&mut ch.elem_str).range(1..=255));
+                        ui.add(egui::DragValue::new(&mut ch.basis_str).range(1..=255));
+                        ui.add(egui::DragValue::new(&mut ch.bonus_str).range(0..=65535));
+                        ui.end_row();
+
+                        ui.label("Magic (MGC)");
+                        ui.add(egui::DragValue::new(&mut ch.elem_mgc).range(1..=255));
+                        ui.add(egui::DragValue::new(&mut ch.basis_mgc).range(1..=255));
+                        ui.add(egui::DragValue::new(&mut ch.bonus_mgc).range(0..=65535));
+                        ui.end_row();
+
+                        ui.label("Spirit (WPR)");
+                        ui.add(egui::DragValue::new(&mut ch.elem_wpr).range(1..=255));
+                        ui.add(egui::DragValue::new(&mut ch.basis_wpr).range(1..=255));
+                        ui.add(egui::DragValue::new(&mut ch.bonus_wpr).range(0..=65535));
+                        ui.end_row();
+                    });
+            });
+
+        ui.add_space(8.0);
+        section_header(ui, "MEMORIA LIMIT OVERRIDES");
+        egui::ScrollArea::horizontal()
+            .id_source("char_limits_scroll")
+            .show(ui, |ui| {
+                egui::Grid::new("char_limits_table")
+                    .num_columns(4)
+                    .spacing([12.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label("Max HP Limit:");
+                        ui.add(
+                            egui::DragValue::new(&mut ch.max_hp_limit).range(1..=999_999),
+                        );
+                        ui.label("Max MP Limit:");
+                        ui.add(
+                            egui::DragValue::new(&mut ch.max_mp_limit).range(1..=99_999),
+                        );
+                        ui.end_row();
+
+                        ui.label("Max Damage Limit:");
+                        ui.add(
+                            egui::DragValue::new(&mut ch.max_damage_limit)
+                                .range(1..=999_999),
+                        );
+                        ui.label("Max MP Dmg Limit:");
+                        ui.add(
+                            egui::DragValue::new(&mut ch.max_mp_damage_limit)
+                                .range(1..=99_999),
+                        );
+                        ui.end_row();
+                    });
+            });
+    }
+
+    fn render_character_equipment(
+        ui: &mut egui::Ui,
+        ch: &mut kupo_core::model::CharacterRecord,
+        equip_search: &mut [String; 5],
+        popup_highlight_idx: &mut usize,
+        mod_env: &kupo_core::mod_scanner::ModEnvironment,
+        equip_ignore_restrictions: &mut bool,
+        text_secondary: Color32,
+    ) {
+        section_header(ui, "EQUIPMENT SLOTS");
+        let slot_labels = ["Weapon", "Head", "Wrist", "Body", "Accessory"];
+        let selector_w = (ui.available_width() - 150.0).clamp(160.0, 260.0);
+
+        egui::ScrollArea::horizontal()
+            .id_source("char_equip_scroll")
+            .show(ui, |ui| {
+                egui::Grid::new("char_equip_table")
+                    .num_columns(3)
+                    .striped(true)
+                    .spacing([12.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("Part").color(text_secondary).strong());
+                        ui.label(
+                            RichText::new("Equipped Item").color(text_secondary).strong(),
+                        );
+                        ui.label(RichText::new("Item ID").color(text_secondary).strong());
+                        ui.end_row();
+
+                        for eq_idx in 0..5 {
+                            ui.label(RichText::new(slot_labels[eq_idx]).strong());
+                            draw_searchable_item_selector(
+                                ui,
+                                ("equip_part_popup", ch.slot_no, eq_idx),
+                                &mut ch.equip[eq_idx],
+                                &mut equip_search[eq_idx],
+                                popup_highlight_idx,
+                                mod_env,
+                                Some(eq_idx),
+                                Some(ch.slot_no),
+                                equip_ignore_restrictions,
+                                true,
+                                selector_w,
+                            );
+
+                            ui.add(
+                                egui::DragValue::new(&mut ch.equip[eq_idx])
+                                    .range(-1..=99999),
+                            );
+                            ui.end_row();
+                        }
+                    });
+            });
+    }
+
     fn ui_tab_characters(&mut self, ui: &mut egui::Ui) {
         let p = self.current_theme.palette();
         #[allow(non_snake_case)] let _BG_ROOT = p.bg_root;
@@ -3717,170 +3897,51 @@ impl KupoApp {
             CharSubTab::StatsAndEquipment => {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.columns(2, |cols| {
-                        // Left: Attributes & Limits Table
-                        section_frame().show(&mut cols[0], |ui| {
+                    let avail_w = ui.available_width();
+                    let use_two_cols = avail_w >= 860.0;
+
+                    if use_two_cols {
+                        ui.columns(2, |cols| {
+                            section_frame().show(&mut cols[0], |ui| {
+                                ui.set_width(ui.available_width());
+                                Self::render_character_parameters_and_limits(ui, ch, TEXT_SECONDARY);
+                            });
+                            section_frame().show(&mut cols[1], |ui| {
+                                ui.set_width(ui.available_width());
+                                Self::render_character_equipment(
+                                    ui,
+                                    ch,
+                                    &mut self.equip_search,
+                                    &mut self.popup_highlight_idx,
+                                    &self.mod_env,
+                                    &mut self.equip_ignore_restrictions,
+                                    TEXT_SECONDARY,
+                                );
+                            });
+                        });
+                    } else {
+                        section_frame().show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            section_header(ui, "PARAMETERS & STAT GROWTH");
-                        egui::Grid::new("char_params_table")
-                            .num_columns(4)
-                            .striped(true)
-                            .spacing([14.0, 6.0])
-                            .show(ui, |ui| {
-                                ui.label(RichText::new("Parameter").color(TEXT_SECONDARY).strong());
-                                ui.label(
-                                    RichText::new("Current / Elem")
-                                        .color(TEXT_SECONDARY)
-                                        .strong(),
-                                );
-                                ui.label(
-                                    RichText::new("Max / Basis").color(TEXT_SECONDARY).strong(),
-                                );
-                                ui.label(
-                                    RichText::new("Base / Bonus").color(TEXT_SECONDARY).strong(),
-                                );
-                                ui.end_row();
-
-                                ui.label(RichText::new("HP").strong());
-                                ui.add(egui::DragValue::new(&mut ch.cur_hp).range(0..=999_999));
-                                ui.add(egui::DragValue::new(&mut ch.max_hp).range(1..=999_999));
-                                ui.add(
-                                    egui::DragValue::new(&mut ch.basis_max_hp)
-                                        .range(1..=999_999)
-                                        .prefix("Base: "),
-                                );
-                                ui.end_row();
-
-                                ui.label(RichText::new("MP").strong());
-                                ui.add(egui::DragValue::new(&mut ch.cur_mp).range(0..=99_999));
-                                ui.add(egui::DragValue::new(&mut ch.max_mp).range(0..=99_999));
-                                ui.add(
-                                    egui::DragValue::new(&mut ch.basis_max_mp)
-                                        .range(0..=99_999)
-                                        .prefix("Base: "),
-                                );
-                                ui.end_row();
-
-                                ui.label(RichText::new("Magic Stones").strong());
-                                ui.add(
-                                    egui::DragValue::new(&mut ch.cur_capa)
-                                        .range(0..=999)
-                                        .prefix("Free: "),
-                                );
-                                ui.add(
-                                    egui::DragValue::new(&mut ch.max_capa)
-                                        .range(0..=999)
-                                        .prefix("Max: "),
-                                );
-                                ui.add(
-                                    egui::DragValue::new(&mut ch.bonus_cap)
-                                        .range(0..=65535)
-                                        .prefix("Bonus: "),
-                                );
-                                ui.end_row();
-
-                                ui.label("Speed (DEX)");
-                                ui.add(egui::DragValue::new(&mut ch.elem_dex).range(1..=255));
-                                ui.add(egui::DragValue::new(&mut ch.basis_dex).range(1..=255));
-                                ui.add(egui::DragValue::new(&mut ch.bonus_dex).range(0..=65535));
-                                ui.end_row();
-
-                                ui.label("Strength (STR)");
-                                ui.add(egui::DragValue::new(&mut ch.elem_str).range(1..=255));
-                                ui.add(egui::DragValue::new(&mut ch.basis_str).range(1..=255));
-                                ui.add(egui::DragValue::new(&mut ch.bonus_str).range(0..=65535));
-                                ui.end_row();
-
-                                ui.label("Magic (MGC)");
-                                ui.add(egui::DragValue::new(&mut ch.elem_mgc).range(1..=255));
-                                ui.add(egui::DragValue::new(&mut ch.basis_mgc).range(1..=255));
-                                ui.add(egui::DragValue::new(&mut ch.bonus_mgc).range(0..=65535));
-                                ui.end_row();
-
-                                ui.label("Spirit (WPR)");
-                                ui.add(egui::DragValue::new(&mut ch.elem_wpr).range(1..=255));
-                                ui.add(egui::DragValue::new(&mut ch.basis_wpr).range(1..=255));
-                                ui.add(egui::DragValue::new(&mut ch.bonus_wpr).range(0..=65535));
-                                ui.end_row();
-                            });
-
-                        ui.add_space(10.0);
-                        section_header(ui, "MEMORIA LIMIT OVERRIDES");
-                        egui::Grid::new("char_limits_table")
-                            .num_columns(4)
-                            .spacing([14.0, 6.0])
-                            .show(ui, |ui| {
-                                ui.label("Max HP Limit:");
-                                ui.add(
-                                    egui::DragValue::new(&mut ch.max_hp_limit).range(1..=999_999),
-                                );
-                                ui.label("Max MP Limit:");
-                                ui.add(
-                                    egui::DragValue::new(&mut ch.max_mp_limit).range(1..=99_999),
-                                );
-                                ui.end_row();
-
-                                ui.label("Max Damage Limit:");
-                                ui.add(
-                                    egui::DragValue::new(&mut ch.max_damage_limit)
-                                        .range(1..=999_999),
-                                );
-                                ui.label("Max MP Dmg Limit:");
-                                ui.add(
-                                    egui::DragValue::new(&mut ch.max_mp_damage_limit)
-                                        .range(1..=99_999),
-                                );
-                                ui.end_row();
-                            });
-                    });
-
-                    // Right: Equipment Loadout
-                    section_frame().show(&mut cols[1], |ui| {
-                        ui.set_width(ui.available_width());
-                        section_header(ui, "EQUIPMENT SLOTS");
-                        let slot_labels = ["Weapon", "Head", "Wrist", "Body", "Accessory"];
-
-                        egui::Grid::new("char_equip_table")
-                            .num_columns(3)
-                            .striped(true)
-                            .spacing([12.0, 8.0])
-                            .show(ui, |ui| {
-                                ui.label(RichText::new("Part").color(TEXT_SECONDARY).strong());
-                                ui.label(
-                                    RichText::new("Equipped Item").color(TEXT_SECONDARY).strong(),
-                                );
-                                ui.label(RichText::new("Item ID").color(TEXT_SECONDARY).strong());
-                                ui.end_row();
-
-                                for eq_idx in 0..5 {
-                                    ui.label(RichText::new(slot_labels[eq_idx]).strong());
-                                    draw_searchable_item_selector(
-                                        ui,
-                                        ("equip_part_popup", ch.slot_no, eq_idx),
-                                        &mut ch.equip[eq_idx],
-                                        &mut self.equip_search[eq_idx],
-                                        &mut self.popup_highlight_idx,
-                                        &self.mod_env,
-                                        Some(eq_idx),
-                                        Some(ch.slot_no),
-                                        &mut self.equip_ignore_restrictions,
-                                        true,
-                                        240.0,
-                                    );
-
-                                    ui.add(
-                                        egui::DragValue::new(&mut ch.equip[eq_idx])
-                                            .range(-1..=99999),
-                                    );
-                                    ui.end_row();
-                                }
-                            });
-                    });
+                            Self::render_character_parameters_and_limits(ui, ch, TEXT_SECONDARY);
+                        });
+                        ui.add_space(8.0);
+                        section_frame().show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            Self::render_character_equipment(
+                                ui,
+                                ch,
+                                &mut self.equip_search,
+                                &mut self.popup_highlight_idx,
+                                &self.mod_env,
+                                &mut self.equip_ignore_restrictions,
+                                TEXT_SECONDARY,
+                            );
+                        });
+                    }
                 });
-            });
-        }
+            }
 
-        CharSubTab::ActiveAbilities => {
+            CharSubTab::ActiveAbilities => {
             section_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if let Some(ref abilities) = learnable_abilities {
