@@ -12,14 +12,16 @@ use kupo_core::model::{
 };
 use kupo_core::simple_json::SimpleJsonNode;
 use kupo_core::vanilla::{VanillaSaveContainer, SAVE_COUNT_PER_SLOT, SLOT_COUNT};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 // ---------------------------------------------------------------------------
 // Customizable Aesthetic Themes & Palettes
 // ---------------------------------------------------------------------------
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum AppTheme {
+    #[default]
     Default,
     DarkerUiBlue,
     Obsidian,
@@ -28,14 +30,96 @@ pub enum AppTheme {
     DarkMagenta,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum AppFontFamily {
+    #[default]
     Default,
     SegoeUi,
     Calibri,
     Tahoma,
     Arial,
     Consolas,
+}
+
+fn default_ui_scale() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppConfig {
+    #[serde(default)]
+    pub theme: AppTheme,
+    #[serde(default)]
+    pub font: AppFontFamily,
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: f32,
+    #[serde(default)]
+    pub game_root: Option<PathBuf>,
+    #[serde(default)]
+    pub custom_save_path: Option<PathBuf>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            theme: AppTheme::Default,
+            font: AppFontFamily::Default,
+            ui_scale: 1.0,
+            game_root: None,
+            custom_save_path: None,
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn config_path() -> PathBuf {
+        // 1. Check if kupo_config.json exists next to the executable
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let local = dir.join("kupo_config.json");
+                if local.exists() {
+                    return local;
+                }
+            }
+        }
+        // 2. Check current working directory
+        let cwd_local = PathBuf::from("kupo_config.json");
+        if cwd_local.exists() {
+            return cwd_local;
+        }
+        // 3. Standard AppData directory: %APPDATA%\KupoRecords\config.json
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let app_dir = PathBuf::from(appdata).join("KupoRecords");
+            return app_dir.join("config.json");
+        }
+        if let Ok(userprofile) = std::env::var("USERPROFILE") {
+            let app_dir = PathBuf::from(userprofile).join(r"AppData\Roaming\KupoRecords");
+            return app_dir.join("config.json");
+        }
+        PathBuf::from("kupo_config.json")
+    }
+
+    pub fn load() -> Self {
+        let path = Self::config_path();
+        if path.exists() {
+            if let Ok(bytes) = std::fs::read(&path) {
+                if let Ok(cfg) = serde_json::from_slice::<AppConfig>(&bytes) {
+                    return cfg;
+                }
+            }
+        }
+        Self::default()
+    }
+
+    pub fn save(&self) -> anyhow::Result<()> {
+        let path = Self::config_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let json = serde_json::to_string_pretty(self)?;
+        std::fs::write(&path, json)?;
+        Ok(())
+    }
 }
 
 impl AppFontFamily {
@@ -392,8 +476,33 @@ struct KupoApp {
 }
 
 impl KupoApp {
+    fn save_config(&self) {
+        let cfg = AppConfig {
+            theme: self.current_theme,
+            font: self.current_font,
+            ui_scale: self.ui_scale,
+            game_root: self.game_root.clone(),
+            custom_save_path: self.save_path.clone(),
+        };
+        if let Err(e) = cfg.save() {
+            eprintln!("[KupoRecords] Failed to save config: {}", e);
+        }
+    }
+
     fn new(_cc: &eframe::CreationContext<'_>) -> Self {
-        let game_root = ModEnvironment::auto_detect_game_root();
+        let cfg = AppConfig::load();
+        *ACTIVE_PALETTE.write().unwrap() = cfg.theme.palette();
+
+        let game_root = if let Some(ref custom_root) = cfg.game_root {
+            if custom_root.exists() {
+                Some(custom_root.clone())
+            } else {
+                ModEnvironment::auto_detect_game_root()
+            }
+        } else {
+            ModEnvironment::auto_detect_game_root()
+        };
+
         let memoria_repo = {
             let p = PathBuf::from(r"c:\xampp\htdocs\Memoria");
             if p.exists() {
@@ -403,7 +512,15 @@ impl KupoApp {
             }
         };
         let mut mod_env = ModEnvironment::scan(game_root.clone(), memoria_repo.clone());
-        let (save_path, detected_vendor) = ModEnvironment::resolve_save_file(game_root.as_deref());
+        let (save_path, detected_vendor) = if let Some(ref custom_save) = cfg.custom_save_path {
+            if custom_save.exists() {
+                (Some(custom_save.clone()), GameVendor::Steam)
+            } else {
+                ModEnvironment::resolve_save_file(game_root.as_deref())
+            }
+        } else {
+            ModEnvironment::resolve_save_file(game_root.as_deref())
+        };
         if mod_env.game_vendor == GameVendor::Standalone && detected_vendor != GameVendor::Standalone {
             mod_env.game_vendor = detected_vendor;
         }
@@ -420,9 +537,9 @@ impl KupoApp {
             mod_previews_loaded: false,
             app_icon_tex: None,
             theme_configured: false,
-            current_theme: AppTheme::Default,
-            current_font: AppFontFamily::Default,
-            ui_scale: 1.0,
+            current_theme: cfg.theme,
+            current_font: cfg.font,
+            ui_scale: cfg.ui_scale,
             theme_dirty: true,
             font_dirty: true,
             autosave_preview: None,
@@ -606,6 +723,7 @@ impl KupoApp {
 
     fn set_game_root(&mut self, new_root: PathBuf) {
         self.game_root = Some(new_root.clone());
+        self.save_config();
         self.mod_env = ModEnvironment::scan(self.game_root.clone(), self.memoria_repo.clone());
         let (resolved_save, detected_vendor) =
             ModEnvironment::resolve_save_file(self.game_root.as_deref());
@@ -709,6 +827,7 @@ impl KupoApp {
                 let latest_slot = container.metadata.latest_slot;
                 let latest_save = container.metadata.latest_save;
                 self.save_path = Some(path.clone());
+                self.save_config();
                 self.autosave_preview = Self::synthesize_autosave_preview(&container, &path);
                 self.container = Some(container);
                 self.status_message = format!("Loaded {}", path.display());
@@ -6477,6 +6596,7 @@ impl KupoApp {
                                 self.current_theme = th;
                                 self.theme_dirty = true;
                                 *ACTIVE_PALETTE.write().unwrap() = th.palette();
+                                self.save_config();
                                 ui.ctx().request_repaint();
                             }
 
@@ -6539,6 +6659,7 @@ impl KupoApp {
                     });
                 if self.current_font != prev_font {
                     self.font_dirty = true;
+                    self.save_config();
                 }
 
                 ui.add_space(24.0);
@@ -6551,10 +6672,12 @@ impl KupoApp {
                 );
                 if (self.ui_scale - prev_scale).abs() > 0.001 {
                     self.font_dirty = true;
+                    self.save_config();
                 }
                 if ui.small_button("Reset (100%)").clicked() {
                     self.ui_scale = 1.0;
                     self.font_dirty = true;
+                    self.save_config();
                 }
             });
 
@@ -6672,6 +6795,27 @@ impl KupoApp {
                                 .size(11.0)
                                 .color(p.text_secondary),
                         );
+
+                        ui.add_space(10.0);
+                        // App Preferences File
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Preferences File:").color(p.accent_gold).strong());
+                            let cfg_path = AppConfig::config_path();
+                            ui.label(
+                                RichText::new(cfg_path.display().to_string())
+                                    .size(11.0)
+                                    .color(p.accent_cyan)
+                                    .monospace(),
+                            );
+                            if ui.button("Open Config File").clicked() && cfg_path.exists() {
+                                let _ = std::process::Command::new("notepad").arg(&cfg_path).spawn();
+                            }
+                            if let Some(parent) = cfg_path.parent() {
+                                if ui.button("Open Folder").clicked() {
+                                    let _ = std::process::Command::new("explorer").arg(parent).spawn();
+                                }
+                            }
+                        });
                     });
                 });
 

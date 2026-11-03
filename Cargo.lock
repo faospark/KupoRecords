@@ -2089,6 +2089,8 @@ dependencies = [
  "image",
  "kupo-core",
  "rfd",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
