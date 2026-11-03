@@ -2458,7 +2458,7 @@ impl eframe::App for KupoApp {
                         .stroke(Stroke::new(1.0, BORDER_COLOR)),
                 )
                 .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.selectable_value(
                             &mut self.active_tab,
                             EditorTab::Characters,
@@ -3089,6 +3089,7 @@ impl KupoApp {
 
         // Selected Character Header
         section_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 draw_portrait(
                     ui,
@@ -3105,7 +3106,7 @@ impl KupoApp {
 
                 let ch = &mut ed.characters[self.selected_char_idx];
                 ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("Name:").color(TEXT_SECONDARY));
                         ui.add(
                             egui::TextEdit::singleline(&mut ch.name).desired_width(130.0),
@@ -3126,7 +3127,7 @@ impl KupoApp {
                         }
                     });
 
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new(format!(
                                 "CharacterId: {}  |  BattleParam Serial: {}  |  MenuPreset: {}  |  Sprite: {}",
@@ -3137,7 +3138,7 @@ impl KupoApp {
                         );
                     });
 
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if ui.button("Max Stats (50/99)").clicked() {
                             ch.elem_dex = 50;
                             ch.elem_str = 99;
@@ -3211,7 +3212,7 @@ impl KupoApp {
         ui.add_space(6.0);
 
         // Sub-navigation
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(
                 &mut self.char_sub_tab,
                 CharSubTab::StatsAndEquipment,
@@ -3238,10 +3239,13 @@ impl KupoApp {
         let ch = &mut ed.characters[self.selected_char_idx];
         match self.char_sub_tab {
             CharSubTab::StatsAndEquipment => {
-                ui.columns(2, |cols| {
-                    // Left: Attributes & Limits Table
-                    section_frame().show(&mut cols[0], |ui| {
-                        section_header(ui, "PARAMETERS & STAT GROWTH");
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.columns(2, |cols| {
+                        // Left: Attributes & Limits Table
+                        section_frame().show(&mut cols[0], |ui| {
+                            ui.set_width(ui.available_width());
+                            section_header(ui, "PARAMETERS & STAT GROWTH");
                         egui::Grid::new("char_params_table")
                             .num_columns(4)
                             .striped(true)
@@ -3356,6 +3360,7 @@ impl KupoApp {
 
                     // Right: Equipment Loadout
                     section_frame().show(&mut cols[1], |ui| {
+                        ui.set_width(ui.available_width());
                         section_header(ui, "EQUIPMENT SLOTS");
                         let slot_labels = ["Weapon", "Head", "Wrist", "Body", "Accessory"];
 
@@ -3396,37 +3401,39 @@ impl KupoApp {
                             });
                     });
                 });
-            }
+            });
+        }
 
-            CharSubTab::ActiveAbilities => {
-                section_frame().show(ui, |ui| {
-                    if let Some(ref abilities) = learnable_abilities {
-                        let active_items: Vec<(usize, &kupo_core::mod_scanner::LearnableAbilityDef)> = abilities
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, a)| !a.is_support)
-                            .collect();
+        CharSubTab::ActiveAbilities => {
+            section_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if let Some(ref abilities) = learnable_abilities {
+                    let active_items: Vec<(usize, &kupo_core::mod_scanner::LearnableAbilityDef)> = abilities
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, a)| !a.is_support)
+                        .collect();
 
-                        let mastered_count = active_items
-                            .iter()
-                            .filter(|(idx, def)| {
-                                let cur = ch.get_ability_ap(*idx, &def.raw_code, def.raw_id);
-                                def.max_ap == 0 || cur >= def.max_ap as i32
-                            })
-                            .count();
-                        let total_active = active_items.len();
-                        let percent = if total_active > 0 {
-                            (mastered_count * 100) / total_active
-                        } else {
-                            100
-                        };
+                    let mastered_count = active_items
+                        .iter()
+                        .filter(|(idx, def)| {
+                            let cur = ch.get_ability_ap(*idx, &def.raw_code, def.raw_id);
+                            def.max_ap == 0 || cur >= def.max_ap as i32
+                        })
+                        .count();
+                    let total_active = active_items.len();
+                    let percent = if total_active > 0 {
+                        (mastered_count * 100) / total_active
+                    } else {
+                        100
+                    };
 
-                        let src_label = active_items
-                            .first()
-                            .map(|(_, a)| a.source_mod.as_str())
-                            .unwrap_or("Data/Characters/Abilities");
+                    let src_label = active_items
+                        .first()
+                        .map(|(_, a)| a.source_mod.as_str())
+                        .unwrap_or("Data/Characters/Abilities");
 
-                        ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new("Search:").color(TEXT_SECONDARY));
                             let r = ui.add(
                                 egui::TextEdit::singleline(&mut self.pa_search)
@@ -3630,6 +3637,7 @@ impl KupoApp {
 
             CharSubTab::SupportAbilities => {
                 section_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
                     // Collect learnable support abilities if available
                     let sa_items: Vec<(Option<usize>, i32, i32, String, u16, i32, String)> =
                         if let (false, Some(ref abilities)) = (self.sa_show_all, &learnable_abilities) {
@@ -3990,62 +3998,68 @@ impl KupoApp {
             }
 
             CharSubTab::StatusFlags => {
-                section_frame().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if ui.button("Clear All Status Flags").clicked() {
-                            ch.status = 0;
-                        }
-                        ui.label(
-                            RichText::new(format!("Raw 64-bit Mask: 0x{:016X}", ch.status))
-                                .color(TEXT_SECONDARY),
-                        );
-                    });
-                    ui.separator();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    section_frame().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Clear All Status Flags").clicked() {
+                                ch.status = 0;
+                            }
+                            ui.label(
+                                RichText::new(format!("Raw 64-bit Mask: 0x{:016X}", ch.status))
+                                    .color(TEXT_SECONDARY),
+                            );
+                        });
+                        ui.separator();
 
-                    let statuses: &[(u32, &str)] = &[
-                        (0, "Petrify"),
-                        (1, "Venom"),
-                        (2, "Virus"),
-                        (3, "Silence"),
-                        (4, "Darkness"),
-                        (5, "Trouble"),
-                        (6, "Zombie"),
-                        (7, "EasyKill"),
-                        (8, "Death / KO"),
-                        (12, "AlwaysSkip"),
-                        (14, "Heat"),
-                        (15, "Freeze"),
-                        (25, "Confuse"),
-                        (26, "Berserk"),
-                        (27, "Stop"),
-                        (28, "Auto-Life"),
-                        (29, "Trance"),
-                        (30, "Defend"),
-                        (31, "Doom"),
-                    ];
+                        let statuses: &[(u32, &str)] = &[
+                            (0, "Petrify"),
+                            (1, "Venom"),
+                            (2, "Virus"),
+                            (3, "Silence"),
+                            (4, "Darkness"),
+                            (5, "Trouble"),
+                            (6, "Zombie"),
+                            (7, "EasyKill"),
+                            (8, "Death / KO"),
+                            (12, "AlwaysSkip"),
+                            (14, "Heat"),
+                            (15, "Freeze"),
+                            (25, "Confuse"),
+                            (26, "Berserk"),
+                            (27, "Stop"),
+                            (28, "Auto-Life"),
+                            (29, "Trance"),
+                            (30, "Defend"),
+                            (31, "Doom"),
+                        ];
 
-                    egui::Grid::new("status_flags_grid")
-                        .num_columns(4)
-                        .spacing([24.0, 8.0])
-                        .show(ui, |ui| {
-                            for (i, &(bit, label)) in statuses.iter().enumerate() {
-                                let mask = 1u64 << bit;
-                                let mut on = (ch.status & mask) != 0;
-                                if ui
-                                    .checkbox(&mut on, format!("{} (Bit {})", label, bit))
-                                    .changed()
-                                {
-                                    if on {
-                                        ch.status |= mask;
-                                    } else {
-                                        ch.status &= !mask;
+                        let avail_w = ui.available_width();
+                        let cols = if avail_w >= 960.0 { 5 } else if avail_w >= 650.0 { 4 } else { 3 };
+                        egui::Grid::new("status_flags_grid")
+                            .num_columns(cols)
+                            .spacing([24.0, 8.0])
+                            .show(ui, |ui| {
+                                for (i, &(bit, label)) in statuses.iter().enumerate() {
+                                    let mask = 1u64 << bit;
+                                    let mut on = (ch.status & mask) != 0;
+                                    if ui
+                                        .checkbox(&mut on, format!("{} (Bit {})", label, bit))
+                                        .changed()
+                                    {
+                                        if on {
+                                            ch.status |= mask;
+                                        } else {
+                                            ch.status &= !mask;
+                                        }
+                                    }
+                                    if (i + 1) % cols == 0 {
+                                        ui.end_row();
                                     }
                                 }
-                                if (i + 1) % 4 == 0 {
-                                    ui.end_row();
-                                }
-                            }
-                        });
+                            });
+                    });
                 });
             }
         }
@@ -4073,7 +4087,8 @@ impl KupoApp {
         };
 
         section_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new(format!("REGULAR INVENTORY ({} STACKS)", ed.items.len()))
                         .color(ACCENT_GOLD)
@@ -4120,7 +4135,7 @@ impl KupoApp {
                 }
             });
 
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Add / Update Item:");
                 let mut ignore_none = true;
                 draw_searchable_item_selector(
@@ -4282,8 +4297,9 @@ impl KupoApp {
         };
 
         section_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
             let obtained_count = ed.rare_items.iter().filter(|r| r.obtained).count();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new(format!(
                         "KEY / RARE ITEMS ({} OBTAINED)",
@@ -4489,7 +4505,8 @@ impl KupoApp {
         let mut save_ini_clicked = false;
         let mut run_auto_discard = false;
         section_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new("MEMORIA [TetraMaster] ENGINE RULESET & OPTIONS")
                         .color(ACCENT_GOLD)
@@ -4684,6 +4701,7 @@ impl KupoApp {
         // 2. COLLECTOR STATS & DECK ACTIONS
         let mut action_msg: Option<String> = None;
         section_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 let header_title = match self.mod_env.tetra_master_config.triple_triad {
                     1 => "TETRA TRIAD DECK",
@@ -5426,72 +5444,77 @@ impl KupoApp {
             return;
         };
 
-        ui.columns(2, |cols| {
-            section_frame().show(&mut cols[0], |ui| {
-                section_header(ui, "WORLD COUNTERS & PROGRESSION");
-                egui::Grid::new("world_counters_table")
-                    .num_columns(2)
-                    .striped(true)
-                    .spacing([18.0, 8.0])
-                    .show(ui, |ui| {
-                        ui.label("Party Gil:");
-                        ui.add(egui::DragValue::new(&mut ed.gil).range(0..=99_999_999));
-                        ui.end_row();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.columns(2, |cols| {
+                section_frame().show(&mut cols[0], |ui| {
+                    ui.set_width(ui.available_width());
+                    section_header(ui, "WORLD COUNTERS & PROGRESSION");
+                    egui::Grid::new("world_counters_table")
+                        .num_columns(2)
+                        .striped(true)
+                        .spacing([18.0, 8.0])
+                        .show(ui, |ui| {
+                            ui.label("Party Gil:");
+                            ui.add(egui::DragValue::new(&mut ed.gil).range(0..=99_999_999));
+                            ui.end_row();
 
-                        ui.label("Playtime (Seconds):");
-                        ui.add(
-                            egui::DragValue::new(&mut ed.play_time_secs)
-                                .range(0.0..=3_599_999.0)
-                                .speed(10.0),
-                        );
-                        ui.end_row();
-
-                        ui.label("Frogs Caught (Quina Frog Drop):");
-                        ui.add(egui::DragValue::new(&mut ed.frog_no).range(0..=32767));
-                        ui.end_row();
-
-                        ui.label("Successful Steals (Zidane Thievery):");
-                        ui.add(egui::DragValue::new(&mut ed.steal_no).range(0..=32767));
-                        ui.end_row();
-
-                        ui.label("Party Escapes:");
-                        ui.add(egui::DragValue::new(&mut ed.escape_no).range(0..=65535));
-                        ui.end_row();
-
-                        ui.label("Steps Taken:");
-                        ui.add(egui::DragValue::new(&mut ed.step_count).range(0..=99_999_999));
-                        ui.end_row();
-                    });
-            });
-
-            section_frame().show(&mut cols[1], |ui| {
-                section_header(ui, "ENEMY CATEGORY KILLS");
-                egui::Grid::new("category_kills_table")
-                    .num_columns(2)
-                    .striped(true)
-                    .spacing([18.0, 8.0])
-                    .show(ui, |ui| {
-                        let kill_labels = [
-                            "Humanoid Kills:",
-                            "Beast Kills:",
-                            "Devil Kills:",
-                            "Dragon Kills:",
-                            "Undead Kills:",
-                            "Stone Kills:",
-                            "Soul Kills:",
-                            "Flight Kills:",
-                        ];
-                        for (i, lbl) in kill_labels.iter().enumerate() {
-                            let label_ui = ui.label(*lbl);
-                            if i == 3 {
-                                label_ui.on_hover_text("Dragon kills scale Freya's Dragon's Crest ability damage formula.");
-                            }
+                            ui.label("Playtime (Seconds):");
                             ui.add(
-                                egui::DragValue::new(&mut ed.category_kills[i]).range(0..=32767),
+                                egui::DragValue::new(&mut ed.play_time_secs)
+                                    .range(0.0..=3_599_999.0)
+                                    .speed(10.0),
                             );
                             ui.end_row();
-                        }
-                    });
+
+                            ui.label("Frogs Caught (Quina Frog Drop):");
+                            ui.add(egui::DragValue::new(&mut ed.frog_no).range(0..=32767));
+                            ui.end_row();
+
+                            ui.label("Successful Steals (Zidane Thievery):");
+                            ui.add(egui::DragValue::new(&mut ed.steal_no).range(0..=32767));
+                            ui.end_row();
+
+                            ui.label("Party Escapes:");
+                            ui.add(egui::DragValue::new(&mut ed.escape_no).range(0..=65535));
+                            ui.end_row();
+
+                            ui.label("Steps Taken:");
+                            ui.add(egui::DragValue::new(&mut ed.step_count).range(0..=99_999_999));
+                            ui.end_row();
+                        });
+                });
+
+                section_frame().show(&mut cols[1], |ui| {
+                    ui.set_width(ui.available_width());
+                    section_header(ui, "ENEMY CATEGORY KILLS");
+                    egui::Grid::new("category_kills_table")
+                        .num_columns(2)
+                        .striped(true)
+                        .spacing([18.0, 8.0])
+                        .show(ui, |ui| {
+                            let kill_labels = [
+                                "Humanoid Kills:",
+                                "Beast Kills:",
+                                "Devil Kills:",
+                                "Dragon Kills:",
+                                "Undead Kills:",
+                                "Stone Kills:",
+                                "Soul Kills:",
+                                "Flight Kills:",
+                            ];
+                            for (i, lbl) in kill_labels.iter().enumerate() {
+                                let label_ui = ui.label(*lbl);
+                                if i == 3 {
+                                    label_ui.on_hover_text("Dragon kills scale Freya's Dragon's Crest ability damage formula.");
+                                }
+                                ui.add(
+                                    egui::DragValue::new(&mut ed.category_kills[i]).range(0..=32767),
+                                );
+                                ui.end_row();
+                            }
+                        });
+                });
             });
         });
     }
@@ -5518,8 +5541,10 @@ impl KupoApp {
         };
 
         egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.set_width(ui.available_width());
             // 1. MASTER SCENARIO & CHAPTER LANDMARK BANNER
             section_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 section_header(ui, "MAIN SCENARIO PROGRESSION & CHAPTER LANDMARKS");
 
                 ui.horizontal(|ui| {
@@ -5602,6 +5627,7 @@ impl KupoApp {
             // 2. STORY SCRIPT FLAGS & CHOCOGRAPH / TREASURE HUNTER
             ui.columns(2, |cols| {
                 section_frame().show(&mut cols[0], |ui| {
+                    ui.set_width(ui.available_width());
                     section_header(ui, "STORY & BATTLE SCRIPT FLAGS");
 
                     let mut trance_unlocked = ed.trance_gauge_unlocked();
@@ -5673,6 +5699,7 @@ impl KupoApp {
                 });
 
                 section_frame().show(&mut cols[1], |ui| {
+                    ui.set_width(ui.available_width());
                     section_header(ui, "TREASURE HUNTER & CHOCOGRAPH PROGRESSION");
 
                     ui.horizontal(|ui| {
@@ -5730,6 +5757,7 @@ impl KupoApp {
 
             // 3. ACTIVE TIME EVENTS (ATE) TRACKER & UNLOCKS
             section_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 section_header(ui, "ACTIVE TIME EVENTS (ATE) & 'OVER THE HILL' ACHIEVEMENT");
 
                 ui.horizontal(|ui| {
@@ -5843,6 +5871,7 @@ impl KupoApp {
         #[allow(non_snake_case)] let _ACCENT_CYAN = p.accent_cyan;
         if self.mod_env.mod_packages.is_empty() {
             section_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.label(
                     RichText::new("No active mods found in Memoria.ini.")
                         .size(14.0)
@@ -5858,6 +5887,7 @@ impl KupoApp {
 
         // Top Environment Summary Banner
         section_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(
@@ -5911,6 +5941,7 @@ impl KupoApp {
 
         // Selected Mod Package Header Card (with Preview Image if present)
         section_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 if let Some(tex) = self.mod_preview_textures.get(&pkg.folder_id) {
                     Frame::none()
@@ -6028,7 +6059,7 @@ impl KupoApp {
         ui.add_space(6.0);
 
         // Sub-navigation for the selected Mod Package
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(
                 &mut self.mod_inspector_tab,
                 ModInspectorTab::SubMods,
@@ -6058,6 +6089,7 @@ impl KupoApp {
         match self.mod_inspector_tab {
             ModInspectorTab::SubMods => {
                 section_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
                     section_header(
                         ui,
                         &format!(
@@ -6154,6 +6186,7 @@ impl KupoApp {
 
             ModInspectorTab::ContributedData => {
                 section_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
                     section_header(
                         ui,
                         &format!(
@@ -6263,6 +6296,7 @@ impl KupoApp {
             ModInspectorTab::DescriptionAndNotes => {
                 ui.columns(2, |cols| {
                     section_frame().show(&mut cols[0], |ui| {
+                        ui.set_width(ui.available_width());
                         section_header(ui, "MOD DESCRIPTION");
                         ScrollArea::vertical()
                             .id_salt("mod_desc_scroll")
@@ -6281,6 +6315,7 @@ impl KupoApp {
                     });
 
                     section_frame().show(&mut cols[1], |ui| {
+                        ui.set_width(ui.available_width());
                         section_header(ui, "PATCH NOTES & CHANGELOG");
                         ScrollArea::vertical()
                             .id_salt("mod_notes_scroll")
