@@ -5911,7 +5911,7 @@ impl KupoApp {
         #[allow(non_snake_case)] let _BORDER_ACTIVE = p.border_active;
         #[allow(non_snake_case)] let TEXT_PRIMARY = p.text_primary;
         #[allow(non_snake_case)] let TEXT_SECONDARY = p.text_secondary;
-        #[allow(non_snake_case)] let _ACCENT_BLUE = p.accent_blue;
+        #[allow(non_snake_case)] let ACCENT_BLUE = p.accent_blue;
         #[allow(non_snake_case)] let ACCENT_GOLD = p.accent_gold;
         #[allow(non_snake_case)] let _ACCENT_GREEN = p.accent_green;
         #[allow(non_snake_case)] let _ACCENT_ORANGE = p.accent_orange;
@@ -5922,76 +5922,30 @@ impl KupoApp {
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.columns(2, |cols| {
-                section_frame().show(&mut cols[0], |ui| {
-                    ui.set_width(ui.available_width());
-                    section_header(ui, "WORLD COUNTERS & PROGRESSION");
-                    egui::Grid::new("world_counters_table")
-                        .num_columns(2)
-                        .striped(true)
-                        .spacing([18.0, 8.0])
-                        .show(ui, |ui| {
-                            ui.label("Party Gil:");
-                            ui.add(egui::DragValue::new(&mut ed.gil).range(0..=99_999_999));
-                            ui.end_row();
-
-                            ui.label("Playtime (Seconds):");
-                            ui.add(
-                                egui::DragValue::new(&mut ed.play_time_secs)
-                                    .range(0.0..=3_599_999.0)
-                                    .speed(10.0),
-                            );
-                            ui.end_row();
-
-                            ui.label("Frogs Caught (Quina Frog Drop):");
-                            ui.add(egui::DragValue::new(&mut ed.frog_no).range(0..=32767));
-                            ui.end_row();
-
-                            ui.label("Successful Steals (Zidane Thievery):");
-                            ui.add(egui::DragValue::new(&mut ed.steal_no).range(0..=32767));
-                            ui.end_row();
-
-                            ui.label("Party Escapes:");
-                            ui.add(egui::DragValue::new(&mut ed.escape_no).range(0..=65535));
-                            ui.end_row();
-
-                            ui.label("Steps Taken:");
-                            ui.add(egui::DragValue::new(&mut ed.step_count).range(0..=99_999_999));
-                            ui.end_row();
-                        });
+            let avail_w = ui.available_width();
+            let use_two_cols = avail_w >= 780.0;
+            if use_two_cols {
+                ui.columns(2, |cols| {
+                    section_frame().show(&mut cols[0], |ui| {
+                        ui.set_width(ui.available_width());
+                        Self::render_world_counters(ui, ed);
+                    });
+                    section_frame().show(&mut cols[1], |ui| {
+                        ui.set_width(ui.available_width());
+                        Self::render_category_kills(ui, ed);
+                    });
                 });
-
-                section_frame().show(&mut cols[1], |ui| {
+            } else {
+                section_frame().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    section_header(ui, "ENEMY CATEGORY KILLS");
-                    egui::Grid::new("category_kills_table")
-                        .num_columns(2)
-                        .striped(true)
-                        .spacing([18.0, 8.0])
-                        .show(ui, |ui| {
-                            let kill_labels = [
-                                "Humanoid Kills:",
-                                "Beast Kills:",
-                                "Devil Kills:",
-                                "Dragon Kills:",
-                                "Undead Kills:",
-                                "Stone Kills:",
-                                "Soul Kills:",
-                                "Flight Kills:",
-                            ];
-                            for (i, lbl) in kill_labels.iter().enumerate() {
-                                let label_ui = ui.label(*lbl);
-                                if i == 3 {
-                                    label_ui.on_hover_text("Dragon kills scale Freya's Dragon's Crest ability damage formula.");
-                                }
-                                ui.add(
-                                    egui::DragValue::new(&mut ed.category_kills[i]).range(0..=32767),
-                                );
-                                ui.end_row();
-                            }
-                        });
+                    Self::render_world_counters(ui, ed);
                 });
-            });
+                ui.add_space(8.0);
+                section_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    Self::render_category_kills(ui, ed);
+                });
+            }
         });
     }
 
@@ -6018,12 +5972,14 @@ impl KupoApp {
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            // 1. MASTER SCENARIO & CHAPTER LANDMARK BANNER
+            let avail_w = ui.available_width();
+
+            // 1. MASTER SCENARIO & CHAPTER LANDMARK BANNER (Responsive Grid)
             section_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 section_header(ui, "MAIN SCENARIO PROGRESSION & CHAPTER LANDMARKS");
 
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let (disc_bg, disc_txt) = match ed.disc_number() {
                         1 => (Color32::from_rgb(30, 60, 110), "DISC 1"),
                         2 => (Color32::from_rgb(20, 80, 90), "DISC 2"),
@@ -6048,220 +6004,197 @@ impl KupoApp {
 
                 ui.add_space(6.0);
 
-                egui::Grid::new("scenario_banner_grid")
-                    .num_columns(4)
-                    .spacing([18.0, 8.0])
-                    .show(ui, |ui| {
-                        ui.label("Scenario Counter (SC_COUNTER_SVR):");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(&mut ed.scenario_counter).range(0..=65535));
-                            ui.label(RichText::new("(Controls story chapter & world cutscene state)").size(11.0).color(TEXT_SECONDARY));
-                        });
+                let use_wide_scenario = avail_w >= 920.0;
+                let combo_w = (avail_w * 0.28).clamp(200.0, 360.0);
 
-                        ui.label("Jump to Story Milestone:");
-                        egui::ComboBox::from_id_source("scenario_jump_combo")
-                            .selected_text(SCENARIO_PRESETS.get(self.scenario_preset_idx).map(|(_, s)| *s).unwrap_or("Select Landmark..."))
-                            .width(360.0)
-                            .show_ui(ui, |ui| {
-                                for (idx, &(sc_val, name)) in SCENARIO_PRESETS.iter().enumerate() {
-                                    if ui.selectable_label(self.scenario_preset_idx == idx, name).clicked() {
-                                        self.scenario_preset_idx = idx;
-                                        ed.scenario_counter = sc_val;
-                                    }
-                                }
+                if use_wide_scenario {
+                    egui::Grid::new("scenario_banner_grid_wide")
+                        .num_columns(4)
+                        .spacing([18.0, 8.0])
+                        .show(ui, |ui| {
+                            ui.label("Scenario Counter (SC_COUNTER_SVR):");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut ed.scenario_counter).range(0..=65535));
+                                ui.label(RichText::new("(Controls story chapter & world cutscene state)").size(11.0).color(TEXT_SECONDARY));
                             });
-                        ui.end_row();
 
-                        ui.label("Field Entrance ID:");
-                        ui.add(egui::DragValue::new(&mut ed.field_entrance).range(0..=65535));
+                            ui.label("Jump to Story Milestone:");
+                            egui::ComboBox::from_id_source("scenario_jump_combo")
+                                .selected_text(SCENARIO_PRESETS.get(self.scenario_preset_idx).map(|(_, s)| *s).unwrap_or("Select Landmark..."))
+                                .width(combo_w)
+                                .show_ui(ui, |ui| {
+                                    for (idx, &(sc_val, name)) in SCENARIO_PRESETS.iter().enumerate() {
+                                        if ui.selectable_label(self.scenario_preset_idx == idx, name).clicked() {
+                                            self.scenario_preset_idx = idx;
+                                            ed.scenario_counter = sc_val;
+                                        }
+                                    }
+                                });
+                            ui.end_row();
 
-                        ui.label("Current Field Map ID / Loc:");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(&mut ed.fld_map_no).prefix("Map #").range(0..=32767));
-                            ui.add(egui::DragValue::new(&mut ed.fld_loc_no).prefix("Loc #").range(0..=32767));
+                            ui.label("Field Entrance ID:");
+                            ui.add(egui::DragValue::new(&mut ed.field_entrance).range(0..=65535));
+
+                            ui.label("Current Field Map ID / Loc:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut ed.fld_map_no).prefix("Map #").range(0..=32767));
+                                ui.add(egui::DragValue::new(&mut ed.fld_loc_no).prefix("Loc #").range(0..=32767));
+                            });
+                            ui.end_row();
+
+                            ui.label("World Map ID / Loc:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut ed.wld_map_no).prefix("Map #").range(0..=32767));
+                                ui.add(egui::DragValue::new(&mut ed.wld_loc_no).prefix("Loc #").range(0..=32767));
+                            });
+
+                            ui.label("Dagger Haircut Status:");
+                            if ed.has_short_hair() {
+                                ui.label(RichText::new("Short Hair (Active at Scenario >= 10300)").color(ACCENT_GREEN).strong());
+                            } else {
+                                ui.label(RichText::new("Long Hair (Original Princess)").color(ACCENT_BLUE));
+                            }
+                            ui.end_row();
                         });
-                        ui.end_row();
+                } else {
+                    egui::Grid::new("scenario_banner_grid_narrow")
+                        .num_columns(2)
+                        .spacing([14.0, 8.0])
+                        .show(ui, |ui| {
+                            ui.label("Scenario Counter:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut ed.scenario_counter).range(0..=65535));
+                                ui.label(RichText::new("(Controls story chapter)").size(11.0).color(TEXT_SECONDARY));
+                            });
+                            ui.end_row();
 
-                        ui.label("World Map ID / Loc:");
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(&mut ed.wld_map_no).prefix("Map #").range(0..=32767));
-                            ui.add(egui::DragValue::new(&mut ed.wld_loc_no).prefix("Loc #").range(0..=32767));
+                            ui.label("Jump Milestone:");
+                            egui::ComboBox::from_id_source("scenario_jump_combo_narrow")
+                                .selected_text(SCENARIO_PRESETS.get(self.scenario_preset_idx).map(|(_, s)| *s).unwrap_or("Select Landmark..."))
+                                .width((avail_w - 180.0).clamp(180.0, 360.0))
+                                .show_ui(ui, |ui| {
+                                    for (idx, &(sc_val, name)) in SCENARIO_PRESETS.iter().enumerate() {
+                                        if ui.selectable_label(self.scenario_preset_idx == idx, name).clicked() {
+                                            self.scenario_preset_idx = idx;
+                                            ed.scenario_counter = sc_val;
+                                        }
+                                    }
+                                });
+                            ui.end_row();
+
+                            ui.label("Field Entrance ID:");
+                            ui.add(egui::DragValue::new(&mut ed.field_entrance).range(0..=65535));
+                            ui.end_row();
+
+                            ui.label("Field Map / Loc:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut ed.fld_map_no).prefix("Map #").range(0..=32767));
+                                ui.add(egui::DragValue::new(&mut ed.fld_loc_no).prefix("Loc #").range(0..=32767));
+                            });
+                            ui.end_row();
+
+                            ui.label("World Map / Loc:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut ed.wld_map_no).prefix("Map #").range(0..=32767));
+                                ui.add(egui::DragValue::new(&mut ed.wld_loc_no).prefix("Loc #").range(0..=32767));
+                            });
+                            ui.end_row();
+
+                            ui.label("Dagger Haircut Status:");
+                            if ed.has_short_hair() {
+                                ui.label(RichText::new("Short Hair (Active at Scenario >= 10300)").color(ACCENT_GREEN).strong());
+                            } else {
+                                ui.label(RichText::new("Long Hair (Original Princess)").color(ACCENT_BLUE));
+                            }
+                            ui.end_row();
                         });
-
-                        ui.label("Dagger Haircut Status:");
-                        if ed.has_short_hair() {
-                            ui.label(RichText::new("Short Hair (Active at Scenario >= 10300)").color(ACCENT_GREEN).strong());
-                        } else {
-                            ui.label(RichText::new("Long Hair (Original Princess)").color(ACCENT_BLUE));
-                        }
-                        ui.end_row();
-                    });
+                }
             });
 
             ui.add_space(6.0);
 
-            // 2. STORY SCRIPT FLAGS & CHOCOGRAPH / TREASURE HUNTER
-            ui.columns(2, |cols| {
-                section_frame().show(&mut cols[0], |ui| {
-                    ui.set_width(ui.available_width());
-                    section_header(ui, "STORY & BATTLE SCRIPT FLAGS");
-
-                    let mut trance_unlocked = ed.trance_gauge_unlocked();
-                    if ui.checkbox(&mut trance_unlocked, "Trance Gauge Unlocked (TRANCE_GAUGE_FLAG)")
-                        .on_hover_text("Enables the party trance gauge accumulation in combat.")
-                        .changed()
-                    {
-                        ed.set_trance_gauge_unlocked(trance_unlocked);
-                    }
-
-                    let mut garnet_depressed = ed.garnet_depressed();
-                    if ui.checkbox(&mut garnet_depressed, "Garnet Depressed / Mute (GARNET_DEPRESS_FLAG)")
-                        .on_hover_text("When active, Garnet cannot concentrate (25% chance of failing battle commands).")
-                        .changed()
-                    {
-                        ed.set_garnet_depressed(garnet_depressed);
-                    }
-
-                    let mut garnet_summon_locked = ed.garnet_summon_locked();
-                    if ui.checkbox(&mut garnet_summon_locked, "Garnet Summon Sealed (GARNET_SUMMON_FLAG)")
-                        .on_hover_text("Early-game summon penalty (increases MP costs to prohibit casting).")
-                        .changed()
-                    {
-                        ed.set_garnet_summon_locked(garnet_summon_locked);
-                    }
-
-                    let mut oeilvert_nomagic = ed.oeilvert_nomagic();
-                    if ui.checkbox(&mut oeilvert_nomagic, "Oeilvert Anti-Magic Field (NOMAGIC)")
-                        .on_hover_text("When active, White and Black Magic cannot be cast in field menus or battle.")
-                        .changed()
-                    {
-                        ed.set_oeilvert_nomagic(oeilvert_nomagic);
-                    }
-
-                    let mut summon_ray = ed.summon_ray_flag();
-                    if ui.checkbox(&mut summon_ray, "Summon Ray Flag (SUMMON_RAY_FLAG)")
-                        .on_hover_text("Eidolon / Madeen ray animation trigger.")
-                        .changed()
-                    {
-                        ed.set_summon_ray_flag(summon_ray);
-                    }
-
-                    let mut summon_all_long = ed.summon_all_long();
-                    if ui.checkbox(&mut summon_all_long, "Always Full Summon Sequence (SUMMON_ALL_LONG_FLAG)")
-                        .on_hover_text("Forces full uncut animation for all Eidolons regardless of Boost ability.")
-                        .changed()
-                    {
-                        ed.set_summon_all_long(summon_all_long);
-                    }
-
-                    ui.separator();
-
-                    ui.horizontal(|ui| {
-                        ui.label("Eiko Abducted Event:");
-                        if ed.is_eiko_abducted() {
-                            ui.label(RichText::new("ABDUCTED (Scenario 9860..9990)").color(Color32::from_rgb(255, 100, 100)).strong());
-                        } else {
-                            ui.label(RichText::new("Normal / Safe").color(TEXT_SECONDARY));
-                        }
+            // 2. STORY SCRIPT FLAGS & CHOCOGRAPH / TREASURE HUNTER (Responsive 2-column / 1-column)
+            let use_two_cols = avail_w >= 880.0;
+            if use_two_cols {
+                ui.columns(2, |cols| {
+                    section_frame().show(&mut cols[0], |ui| {
+                        ui.set_width(ui.available_width());
+                        Self::render_story_script_flags(ui, ed, &p);
                     });
-
-                    ui.horizontal(|ui| {
-                        ui.label("Tonberry Kill Counter:");
-                        let mut ton_cnt = ed.tonberry_count();
-                        if ui.add(egui::DragValue::new(&mut ton_cnt).range(0..=255)).changed() {
-                            ed.set_tonberry_count(ton_cnt);
-                        }
+                    section_frame().show(&mut cols[1], |ui| {
+                        ui.set_width(ui.available_width());
+                        Self::render_chocograph_section(ui, ed, &p);
                     });
                 });
-
-                section_frame().show(&mut cols[1], |ui| {
+            } else {
+                section_frame().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    section_header(ui, "TREASURE HUNTER & CHOCOGRAPH PROGRESSION");
-
-                    ui.horizontal(|ui| {
-                        ui.label("Treasure Hunter Rank:");
-                        ui.label(RichText::new(ed.treasure_hunter_rank()).color(ACCENT_GOLD).strong());
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Treasure Hunter Points:");
-                        ui.label(RichText::new(format!("{} pts", ed.treasure_hunter_points())).color(TEXT_PRIMARY).strong());
-                        if ui.button("Max Rank S (King)").clicked() {
-                            ed.max_treasure_hunter_points();
-                        }
-                    });
-
-                    ui.separator();
-
-                    ui.horizontal(|ui| {
-                        ui.label("Chocobo Ability / Color:");
-                        let cur_ab = ed.chocobo_ability();
-                        let ab_options = [
-                            (0, "Yellow (Field)"),
-                            (1, "Light Blue (Reef)"),
-                            (2, "Red (Mountain)"),
-                            (3, "Dark Blue (Ocean)"),
-                            (4, "Gold (Sky)"),
-                            (5, "Fat Chocobo (Paradise)"),
-                        ];
-                        let cur_name = ab_options.iter().find(|(k, _)| *k == cur_ab).map(|(_, s)| *s).unwrap_or("Custom");
-                        egui::ComboBox::from_id_source("chocobo_ability_combo")
-                            .selected_text(cur_name)
-                            .width(180.0)
-                            .show_ui(ui, |ui| {
-                                for (val, name) in ab_options {
-                                    if ui.selectable_label(cur_ab == val, name).clicked() {
-                                        ed.set_chocobo_ability(val);
-                                    }
-                                }
-                            });
-                    });
-
-                    ui.horizontal(|ui| {
-                        ui.label("Chocographs Found:");
-                        ui.label(RichText::new(format!("{}/24", ed.chocographs_found_count())).color(ACCENT_BLUE).strong());
-                        ui.label("Dug Up / Opened:");
-                        ui.label(RichText::new(format!("{}/24", ed.chocographs_opened_count())).color(ACCENT_GREEN).strong());
-                    });
-
-                    if ui.button("Unlock All 24 Chocographs & Treasures (Gold Chocobo)").clicked() {
-                        ed.unlock_all_chocographs();
-                    }
+                    Self::render_story_script_flags(ui, ed, &p);
                 });
-            });
+                ui.add_space(6.0);
+                section_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    Self::render_chocograph_section(ui, ed, &p);
+                });
+            }
 
             ui.add_space(6.0);
 
-            // 3. ACTIVE TIME EVENTS (ATE) TRACKER & UNLOCKS
+            // 3. ACTIVE TIME EVENTS (ATE) TRACKER & UNLOCKS (Responsive Header + Scrollable Table)
             section_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 section_header(ui, "ACTIVE TIME EVENTS (ATE) & 'OVER THE HILL' ACHIEVEMENT");
 
-                ui.horizontal(|ui| {
-                    let viewed_80 = ed.ate_viewed_count();
-                    let total_raw = ed.total_ate_viewed_raw();
-                    ui.label(RichText::new(format!("Eligible ATEs Viewed: {} / 80", viewed_80)).size(14.0).strong());
-                    if viewed_80 >= 80 {
-                        ui.label(RichText::new("★ 'Over the Hill' Achievement Unlocked!").color(ACCENT_GREEN).strong());
-                    } else {
-                        ui.label(RichText::new(format!("({} remaining for achievement)", 80usize.saturating_sub(viewed_80))).color(TEXT_SECONDARY));
-                    }
-                    ui.label(format!("(Total raw recorded: {}/100)", total_raw));
+                let viewed_80 = ed.ate_viewed_count();
+                let total_raw = ed.total_ate_viewed_raw();
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if avail_w >= 880.0 {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("Eligible ATEs Viewed: {} / 80", viewed_80)).size(14.0).strong());
+                        if viewed_80 >= 80 {
+                            ui.label(RichText::new("★ 'Over the Hill' Achievement Unlocked!").color(ACCENT_GREEN).strong());
+                        } else {
+                            ui.label(RichText::new(format!("({} remaining for achievement)", 80usize.saturating_sub(viewed_80))).color(TEXT_SECONDARY));
+                        }
+                        ui.label(format!("(Total raw recorded: {}/100)", total_raw));
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Clear All ATEs").clicked() {
+                                for v in &mut ed.ate_check_array {
+                                    *v = 0;
+                                }
+                            }
+                            if ui.button("Mark All 80 ATEs Viewed (Unlock Achievement)").clicked() {
+                                ed.set_all_ates_viewed();
+                            }
+                        });
+                    });
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(format!("Eligible ATEs Viewed: {} / 80", viewed_80)).size(14.0).strong());
+                        if viewed_80 >= 80 {
+                            ui.label(RichText::new("★ 'Over the Hill' Unlocked!").color(ACCENT_GREEN).strong());
+                        } else {
+                            ui.label(RichText::new(format!("({} remaining)", 80usize.saturating_sub(viewed_80))).color(TEXT_SECONDARY));
+                        }
+                        ui.label(format!("(Raw: {}/100)", total_raw));
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Mark All 80 ATEs Viewed (Unlock Achievement)").clicked() {
+                            ed.set_all_ates_viewed();
+                        }
                         if ui.button("Clear All ATEs").clicked() {
                             for v in &mut ed.ate_check_array {
                                 *v = 0;
                             }
                         }
-                        if ui.button("Mark All 80 ATEs Viewed (Unlock Achievement)").clicked() {
-                            ed.set_all_ates_viewed();
-                        }
                     });
-                });
+                }
 
                 ui.separator();
 
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Filter Disc:");
                     for d in 0..=4 {
                         let lbl = if d == 0 { "All Discs".to_string() } else { format!("Disc {}", d) };
@@ -6276,57 +6209,310 @@ impl KupoApp {
 
                 ui.add_space(4.0);
 
-                // ATE Table
+                // ATE Table wrapped in horizontal scroll so it never overflows outer box
                 let query = self.ate_search.trim().to_lowercase();
-                egui::Grid::new("ate_table")
-                    .num_columns(5)
-                    .striped(true)
-                    .spacing([18.0, 6.0])
+                egui::ScrollArea::horizontal()
+                    .id_salt("ate_table_horizontal_scroll")
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Status").strong());
-                        ui.label(RichText::new("ID").strong());
-                        ui.label(RichText::new("Disc").strong());
-                        ui.label(RichText::new("Active Time Event Title").strong());
-                        ui.label(RichText::new("Location").strong());
-                        ui.end_row();
+                        egui::Grid::new("ate_table")
+                            .num_columns(5)
+                            .striped(true)
+                            .spacing([18.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Status").strong());
+                                ui.label(RichText::new("ID").strong());
+                                ui.label(RichText::new("Disc").strong());
+                                ui.label(RichText::new("Active Time Event Title").strong());
+                                ui.label(RichText::new("Location").strong());
+                                ui.end_row();
 
-                        for ate in &kupo_core::model::CANON_ATES {
-                            if self.ate_disc_filter != 0 && ate.disc != self.ate_disc_filter {
-                                continue;
-                            }
-                            if !query.is_empty()
-                                && !ate.title.to_lowercase().contains(&query)
-                                && !ate.location.to_lowercase().contains(&query)
-                            {
-                                continue;
-                            }
+                                for ate in &kupo_core::model::CANON_ATES {
+                                    if self.ate_disc_filter != 0 && ate.disc != self.ate_disc_filter {
+                                        continue;
+                                    }
+                                    if !query.is_empty()
+                                        && !ate.title.to_lowercase().contains(&query)
+                                        && !ate.location.to_lowercase().contains(&query)
+                                    {
+                                        continue;
+                                    }
 
-                            let is_compulsory = ate.id == 6 || ate.id == 7 || ate.id == 14;
-                            let checked = ed.ate_check_array.get(ate.id).copied().unwrap_or(0) != 0;
-                            let mut val = checked;
-                            if ui.checkbox(&mut val, "").changed() {
-                                if ate.id < ed.ate_check_array.len() {
-                                    ed.ate_check_array[ate.id] = if val { 1 } else { 0 };
+                                    let is_compulsory = ate.id == 6 || ate.id == 7 || ate.id == 14;
+                                    let checked = ed.ate_check_array.get(ate.id).copied().unwrap_or(0) != 0;
+                                    let mut val = checked;
+                                    if ui.checkbox(&mut val, "").changed() {
+                                        if ate.id < ed.ate_check_array.len() {
+                                            ed.ate_check_array[ate.id] = if val { 1 } else { 0 };
+                                        }
+                                    }
+
+                                    ui.label(format!("#{:02}", ate.id));
+                                    ui.label(format!("Disc {}", ate.disc));
+                                    if is_compulsory {
+                                        ui.horizontal(|ui| {
+                                            ui.label(ate.title);
+                                            ui.label(RichText::new("(Story / Compulsory)").size(10.5).color(TEXT_SECONDARY));
+                                        });
+                                    } else {
+                                        ui.label(ate.title);
+                                    }
+                                    ui.label(ate.location);
+                                    ui.end_row();
                                 }
-                            }
-
-                            ui.label(format!("#{:02}", ate.id));
-                            ui.label(format!("Disc {}", ate.disc));
-                            if is_compulsory {
-                                ui.horizontal(|ui| {
-                                    ui.label(ate.title);
-                                    ui.label(RichText::new("(Story / Compulsory)").size(10.5).color(TEXT_SECONDARY));
-                                });
-                            } else {
-                                ui.label(ate.title);
-                            }
-                            ui.label(ate.location);
-                            ui.end_row();
-                        }
+                            });
                     });
             });
         });
     }
+
+fn render_world_counters(ui: &mut egui::Ui, ed: &mut SaveSlotEditor) {
+    section_header(ui, "WORLD COUNTERS & PROGRESSION");
+    egui::Grid::new("world_counters_table")
+        .num_columns(2)
+        .striped(true)
+        .spacing([18.0, 8.0])
+        .show(ui, |ui| {
+            ui.label("Party Gil:");
+            ui.add(egui::DragValue::new(&mut ed.gil).range(0..=99_999_999));
+            ui.end_row();
+
+            ui.label("Playtime (Seconds):");
+            ui.add(
+                egui::DragValue::new(&mut ed.play_time_secs)
+                    .range(0.0..=3_599_999.0)
+                    .speed(10.0),
+            );
+            ui.end_row();
+
+            ui.label("Frogs Caught (Quina Frog Drop):");
+            ui.add(egui::DragValue::new(&mut ed.frog_no).range(0..=32767));
+            ui.end_row();
+
+            ui.label("Successful Steals (Zidane Thievery):");
+            ui.add(egui::DragValue::new(&mut ed.steal_no).range(0..=32767));
+            ui.end_row();
+
+            ui.label("Party Escapes:");
+            ui.add(egui::DragValue::new(&mut ed.escape_no).range(0..=65535));
+            ui.end_row();
+
+            ui.label("Steps Taken:");
+            ui.add(egui::DragValue::new(&mut ed.step_count).range(0..=99_999_999));
+            ui.end_row();
+        });
+}
+
+fn render_category_kills(ui: &mut egui::Ui, ed: &mut SaveSlotEditor) {
+    section_header(ui, "ENEMY CATEGORY KILLS");
+    egui::Grid::new("category_kills_table")
+        .num_columns(2)
+        .striped(true)
+        .spacing([18.0, 8.0])
+        .show(ui, |ui| {
+            let kill_labels = [
+                "Humanoid Kills:",
+                "Beast Kills:",
+                "Devil Kills:",
+                "Dragon Kills:",
+                "Undead Kills:",
+                "Stone Kills:",
+                "Soul Kills:",
+                "Flight Kills:",
+            ];
+            for (i, lbl) in kill_labels.iter().enumerate() {
+                let label_ui = ui.label(*lbl);
+                if i == 3 {
+                    label_ui.on_hover_text(
+                        "Dragon kills scale Freya's Dragon's Crest ability damage formula.",
+                    );
+                }
+                ui.add(egui::DragValue::new(&mut ed.category_kills[i]).range(0..=32767));
+                ui.end_row();
+            }
+        });
+}
+
+fn render_story_script_flags(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &ThemePalette) {
+    section_header(ui, "STORY & BATTLE SCRIPT FLAGS");
+
+    let mut trance_unlocked = ed.trance_gauge_unlocked();
+    if ui
+        .checkbox(&mut trance_unlocked, "Trance Gauge Unlocked (TRANCE_GAUGE_FLAG)")
+        .on_hover_text("Enables the party trance gauge accumulation in combat.")
+        .changed()
+    {
+        ed.set_trance_gauge_unlocked(trance_unlocked);
+    }
+
+    let mut garnet_depressed = ed.garnet_depressed();
+    if ui
+        .checkbox(
+            &mut garnet_depressed,
+            "Garnet Depressed / Mute (GARNET_DEPRESS_FLAG)",
+        )
+        .on_hover_text(
+            "When active, Garnet cannot concentrate (25% chance of failing battle commands).",
+        )
+        .changed()
+    {
+        ed.set_garnet_depressed(garnet_depressed);
+    }
+
+    let mut garnet_summon_locked = ed.garnet_summon_locked();
+    if ui
+        .checkbox(
+            &mut garnet_summon_locked,
+            "Garnet Summon Sealed (GARNET_SUMMON_FLAG)",
+        )
+        .on_hover_text("Early-game summon penalty (increases MP costs to prohibit casting).")
+        .changed()
+    {
+        ed.set_garnet_summon_locked(garnet_summon_locked);
+    }
+
+    let mut oeilvert_nomagic = ed.oeilvert_nomagic();
+    if ui
+        .checkbox(
+            &mut oeilvert_nomagic,
+            "Oeilvert Anti-Magic Field (NOMAGIC)",
+        )
+        .on_hover_text(
+            "When active, White and Black Magic cannot be cast in field menus or battle.",
+        )
+        .changed()
+    {
+        ed.set_oeilvert_nomagic(oeilvert_nomagic);
+    }
+
+    let mut summon_ray = ed.summon_ray_flag();
+    if ui
+        .checkbox(&mut summon_ray, "Summon Ray Flag (SUMMON_RAY_FLAG)")
+        .on_hover_text("Eidolon / Madeen ray animation trigger.")
+        .changed()
+    {
+        ed.set_summon_ray_flag(summon_ray);
+    }
+
+    let mut summon_all_long = ed.summon_all_long();
+    if ui
+        .checkbox(
+            &mut summon_all_long,
+            "Always Full Summon Sequence (SUMMON_ALL_LONG_FLAG)",
+        )
+        .on_hover_text(
+            "Forces full uncut animation for all Eidolons regardless of Boost ability.",
+        )
+        .changed()
+    {
+        ed.set_summon_all_long(summon_all_long);
+    }
+
+    ui.separator();
+
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Eiko Abducted Event:");
+        if ed.is_eiko_abducted() {
+            ui.label(
+                RichText::new("ABDUCTED (Scenario 9860..9990)")
+                    .color(Color32::from_rgb(255, 100, 100))
+                    .strong(),
+            );
+        } else {
+            ui.label(RichText::new("Normal / Safe").color(p.text_secondary));
+        }
+    });
+
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Tonberry Kill Counter:");
+        let mut ton_cnt = ed.tonberry_count();
+        if ui
+            .add(egui::DragValue::new(&mut ton_cnt).range(0..=255))
+            .changed()
+        {
+            ed.set_tonberry_count(ton_cnt);
+        }
+    });
+}
+
+fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &ThemePalette) {
+    section_header(ui, "TREASURE HUNTER & CHOCOGRAPH PROGRESSION");
+
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Treasure Hunter Rank:");
+        ui.label(
+            RichText::new(ed.treasure_hunter_rank())
+                .color(p.accent_gold)
+                .strong(),
+        );
+    });
+
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Treasure Hunter Points:");
+        ui.label(
+            RichText::new(format!("{} pts", ed.treasure_hunter_points()))
+                .color(p.text_primary)
+                .strong(),
+        );
+        if ui.button("Max Rank S (King)").clicked() {
+            ed.max_treasure_hunter_points();
+        }
+    });
+
+    ui.separator();
+
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Chocobo Ability / Color:");
+        let cur_ab = ed.chocobo_ability();
+        let ab_options = [
+            (0, "Yellow (Field)"),
+            (1, "Light Blue (Reef)"),
+            (2, "Red (Mountain)"),
+            (3, "Dark Blue (Ocean)"),
+            (4, "Gold (Sky)"),
+            (5, "Fat Chocobo (Paradise)"),
+        ];
+        let cur_name = ab_options
+            .iter()
+            .find(|(k, _)| *k == cur_ab)
+            .map(|(_, s)| *s)
+            .unwrap_or("Custom");
+        egui::ComboBox::from_id_source("chocobo_ability_combo")
+            .selected_text(cur_name)
+            .width(180.0)
+            .show_ui(ui, |ui| {
+                for (val, name) in ab_options {
+                    if ui.selectable_label(cur_ab == val, name).clicked() {
+                        ed.set_chocobo_ability(val);
+                    }
+                }
+            });
+    });
+
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Chocographs Found:");
+        ui.label(
+            RichText::new(format!("{}/24", ed.chocographs_found_count()))
+                .color(p.accent_blue)
+                .strong(),
+        );
+        ui.add_space(8.0);
+        ui.label("Dug Up / Opened:");
+        ui.label(
+            RichText::new(format!("{}/24", ed.chocographs_opened_count()))
+                .color(p.accent_green)
+                .strong(),
+        );
+    });
+
+    ui.add_space(4.0);
+    if ui
+        .button("Unlock All 24 Chocographs & Treasures (Gold Chocobo)")
+        .clicked()
+    {
+        ed.unlock_all_chocographs();
+    }
+}
 
     fn ui_tab_active_mods(&mut self, ui: &mut egui::Ui) {
         let p = self.current_theme.palette();
