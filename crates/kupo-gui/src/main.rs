@@ -39,6 +39,7 @@ pub enum AppFontFamily {
     Tahoma,
     Arial,
     Consolas,
+    Custom,
 }
 
 fn default_ui_scale() -> f32 {
@@ -54,6 +55,10 @@ pub struct AppConfig {
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f32,
     #[serde(default)]
+    pub custom_font_path: Option<PathBuf>,
+    #[serde(default)]
+    pub custom_font_name: Option<String>,
+    #[serde(default)]
     pub game_root: Option<PathBuf>,
     #[serde(default)]
     pub custom_save_path: Option<PathBuf>,
@@ -65,6 +70,8 @@ impl Default for AppConfig {
             theme: AppTheme::Default,
             font: AppFontFamily::Default,
             ui_scale: 1.0,
+            custom_font_path: None,
+            custom_font_name: None,
             game_root: None,
             custom_save_path: None,
         }
@@ -131,6 +138,7 @@ impl AppFontFamily {
             AppFontFamily::Tahoma => "Tahoma (Compact UI)",
             AppFontFamily::Arial => "Arial (Universal Standard)",
             AppFontFamily::Consolas => "Consolas (Monospace Code)",
+            AppFontFamily::Custom => "Custom Font File",
         }
     }
 }
@@ -431,7 +439,10 @@ struct KupoApp {
     theme_configured: bool,
     current_theme: AppTheme,
     current_font: AppFontFamily,
-    ui_scale: f32,
+    custom_font_path: Option<PathBuf>,
+    custom_font_name: Option<String>,
+    discovered_user_fonts: Vec<(String, PathBuf)>,
+    discovered_system_fonts: Vec<(String, PathBuf)>,
     theme_dirty: bool,
     font_dirty: bool,
     autosave_preview: Option<kupo_core::vanilla::SlotPreview>,
@@ -476,11 +487,65 @@ struct KupoApp {
 }
 
 impl KupoApp {
+    fn scan_user_fonts() -> Vec<(String, PathBuf)> {
+        let mut fonts = Vec::new();
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            let user_fonts_dir = PathBuf::from(local_app_data).join(r"Microsoft\Windows\Fonts");
+            if user_fonts_dir.is_dir() {
+                if let Ok(entries) = std::fs::read_dir(&user_fonts_dir) {
+                    for entry in entries.filter_map(|e| e.ok()) {
+                        let path = entry.path();
+                        if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
+                            let ext_lower = ext.to_ascii_lowercase();
+                            if ext_lower == "ttf" || ext_lower == "otf" {
+                                let name = path
+                                    .file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("Unknown")
+                                    .to_string();
+                                fonts.push((name, path));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        fonts.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        fonts
+    }
+
+    fn scan_system_fonts() -> Vec<(String, PathBuf)> {
+        let mut fonts = Vec::new();
+        let win_fonts_dir = PathBuf::from(r"C:\Windows\Fonts");
+        if win_fonts_dir.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(&win_fonts_dir) {
+                for entry in entries.filter_map(|e| e.ok()) {
+                    let path = entry.path();
+                    if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
+                        let ext_lower = ext.to_ascii_lowercase();
+                        if ext_lower == "ttf" || ext_lower == "otf" {
+                            let name = path
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("Unknown")
+                                .to_string();
+                            fonts.push((name, path));
+                        }
+                    }
+                }
+            }
+        }
+        fonts.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        fonts
+    }
+
     fn save_config(&self) {
         let cfg = AppConfig {
             theme: self.current_theme,
             font: self.current_font,
-            ui_scale: self.ui_scale,
+            ui_scale: 1.0,
+            custom_font_path: self.custom_font_path.clone(),
+            custom_font_name: self.custom_font_name.clone(),
             game_root: self.game_root.clone(),
             custom_save_path: self.save_path.clone(),
         };
@@ -525,6 +590,9 @@ impl KupoApp {
             mod_env.game_vendor = detected_vendor;
         }
 
+        let discovered_user_fonts = Self::scan_user_fonts();
+        let discovered_system_fonts = Self::scan_system_fonts();
+
         let mut app = Self {
             save_path: None,
             game_root,
@@ -539,7 +607,10 @@ impl KupoApp {
             theme_configured: false,
             current_theme: cfg.theme,
             current_font: cfg.font,
-            ui_scale: cfg.ui_scale,
+            custom_font_path: cfg.custom_font_path,
+            custom_font_name: cfg.custom_font_name,
+            discovered_user_fonts,
+            discovered_system_fonts,
             theme_dirty: true,
             font_dirty: true,
             autosave_preview: None,
@@ -587,16 +658,24 @@ impl KupoApp {
 
     fn apply_font_and_scale(&self, ctx: &egui::Context) {
         let mut fonts = egui::FontDefinitions::default();
-        let font_path = match self.current_font {
-            AppFontFamily::SegoeUi => Some(r"C:\Windows\Fonts\segoeui.ttf"),
-            AppFontFamily::Calibri => Some(r"C:\Windows\Fonts\calibri.ttf"),
-            AppFontFamily::Tahoma => Some(r"C:\Windows\Fonts\tahoma.ttf"),
-            AppFontFamily::Arial => Some(r"C:\Windows\Fonts\arial.ttf"),
-            AppFontFamily::Consolas => Some(r"C:\Windows\Fonts\consola.ttf"),
-            AppFontFamily::Default => None,
+        let font_path: Option<PathBuf> = if let Some(ref path) = self.custom_font_path {
+            if path.exists() {
+                Some(path.clone())
+            } else {
+                None
+            }
+        } else {
+            match self.current_font {
+                AppFontFamily::SegoeUi => Some(PathBuf::from(r"C:\Windows\Fonts\segoeui.ttf")),
+                AppFontFamily::Calibri => Some(PathBuf::from(r"C:\Windows\Fonts\calibri.ttf")),
+                AppFontFamily::Tahoma => Some(PathBuf::from(r"C:\Windows\Fonts\tahoma.ttf")),
+                AppFontFamily::Arial => Some(PathBuf::from(r"C:\Windows\Fonts\arial.ttf")),
+                AppFontFamily::Consolas => Some(PathBuf::from(r"C:\Windows\Fonts\consola.ttf")),
+                AppFontFamily::Default | AppFontFamily::Custom => None,
+            }
         };
 
-        if let Some(path) = font_path {
+        if let Some(ref path) = font_path {
             if let Ok(bytes) = std::fs::read(path) {
                 fonts.font_data.insert(
                     "custom_app_font".to_owned(),
@@ -608,7 +687,7 @@ impl KupoApp {
             }
         }
         ctx.set_fonts(fonts);
-        ctx.set_pixels_per_point(self.ui_scale);
+        // Note: Do NOT call ctx.set_pixels_per_point to preserve crisp 1:1 hardware / native OS DPI scaling
     }
 
     fn configure_theme(&mut self, ctx: &egui::Context) {
@@ -6495,116 +6574,101 @@ impl KupoApp {
                     AppTheme::DarkMagenta,
                 ];
 
-                let avail_w = ui.available_width();
-                let (cols, spacing) = if avail_w >= 1320.0 {
-                    (6, 10.0)
-                } else if avail_w >= 780.0 {
-                    (3, 12.0)
-                } else {
-                    (2, 10.0)
-                };
-                let card_w = ((avail_w - (cols as f32 - 1.0) * spacing) / cols as f32).max(180.0);
-                let card_h = 98.0;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+                    for &th in &themes {
+                        let th_p = th.palette();
+                        let is_active = self.current_theme == th;
+                        let card_w = 215.0_f32;
+                        let card_h = 88.0_f32;
 
-                egui::Grid::new("themes_card_grid")
-                    .num_columns(cols)
-                    .spacing([spacing, 10.0])
-                    .show(ui, |ui| {
-                        for (i, &th) in themes.iter().enumerate() {
-                            let th_p = th.palette();
-                            let is_active = self.current_theme == th;
-
-                            let resp = Frame::none()
-                                .fill(if is_active {
-                                    th_p.bg_selected
+                        let resp = Frame::none()
+                            .fill(if is_active {
+                                th_p.bg_selected
+                            } else {
+                                th_p.bg_surface
+                            })
+                            .stroke(Stroke::new(
+                                if is_active { 2.0_f32 } else { 1.0_f32 },
+                                if is_active {
+                                    th_p.border_active
                                 } else {
-                                    th_p.bg_surface
-                                })
-                                .stroke(Stroke::new(
-                                    if is_active { 2.0 } else { 1.0 },
-                                    if is_active {
-                                        th_p.border_active
-                                    } else {
-                                        th_p.border_color
-                                    },
-                                ))
-                                .rounding(4.0)
-                                .inner_margin(Margin::same(10.0))
-                                .show(ui, |ui| {
-                                    ui.set_width(card_w - 20.0);
-                                    ui.set_height(card_h);
-                                    ui.vertical(|ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new(th_p.name)
-                                                    .color(if is_active {
-                                                        th_p.accent_gold
-                                                    } else {
-                                                        th_p.text_primary
-                                                    })
-                                                    .strong(),
-                                            );
-                                            if is_active {
-                                                ui.with_layout(
-                                                    Layout::right_to_left(Align::Center),
-                                                    |ui| {
-                                                        ui.label(
-                                                            RichText::new("ACTIVE")
-                                                                .color(th_p.accent_green)
-                                                                .strong()
-                                                                .size(10.0),
-                                                        );
-                                                    },
-                                                );
-                                            }
-                                        });
+                                    th_p.border_color
+                                },
+                            ))
+                            .rounding(4.0)
+                            .inner_margin(Margin::same(10.0))
+                            .show(ui, |ui| {
+                                ui.set_width(card_w - 20.0);
+                                ui.set_height(card_h);
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
                                         ui.label(
-                                            RichText::new(th_p.description)
-                                                .color(th_p.text_secondary)
-                                                .size(11.0),
+                                            RichText::new(th_p.name)
+                                                .color(if is_active {
+                                                    th_p.accent_gold
+                                                } else {
+                                                    th_p.text_primary
+                                                })
+                                                .strong(),
                                         );
-                                        ui.add_space(4.0);
-                                        // Swatches
-                                        ui.horizontal(|ui| {
-                                            for col in [
-                                                th_p.bg_root,
-                                                th_p.bg_panel,
-                                                th_p.border_active,
-                                                th_p.accent_primary,
-                                            ] {
-                                                let (rect, _) =
-                                                    ui.allocate_exact_size(Vec2::new(22.0, 14.0), Sense::hover());
-                                                ui.painter().rect_filled(rect, 2.0, col);
-                                                ui.painter().rect_stroke(
-                                                    rect,
-                                                    2.0,
-                                                    Stroke::new(1.0, th_p.border_color),
-                                                );
-                                            }
-                                        });
+                                        if is_active {
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    ui.label(
+                                                        RichText::new("ACTIVE")
+                                                            .color(th_p.accent_green)
+                                                            .strong()
+                                                            .size(10.0),
+                                                    );
+                                                },
+                                            );
+                                        }
+                                    });
+                                    ui.label(
+                                        RichText::new(th_p.description)
+                                            .color(th_p.text_secondary)
+                                            .size(11.0),
+                                    );
+                                    ui.add_space(4.0);
+                                    // Swatches
+                                    ui.horizontal(|ui| {
+                                        for col in [
+                                            th_p.bg_root,
+                                            th_p.bg_panel,
+                                            th_p.border_active,
+                                            th_p.accent_primary,
+                                        ] {
+                                            let (rect, _) =
+                                                ui.allocate_exact_size(Vec2::new(20.0, 12.0), Sense::hover());
+                                            ui.painter().rect_filled(rect, 2.0, col);
+                                            ui.painter().rect_stroke(
+                                                rect,
+                                                2.0,
+                                                Stroke::new(1.0_f32, th_p.border_color),
+                                            );
+                                        }
                                     });
                                 });
+                            });
 
-                            if ui
-                                .interact(
-                                    resp.response.rect,
-                                    Id::new(format!("theme_card_grid_{:?}", th)),
-                                    Sense::click(),
-                                )
-                                .clicked()
-                            {
-                                self.current_theme = th;
-                                self.theme_dirty = true;
-                                *ACTIVE_PALETTE.write().unwrap() = th.palette();
-                                self.save_config();
-                                ui.ctx().request_repaint();
-                            }
-
-                            if (i + 1) % cols == 0 {
-                                ui.end_row();
-                            }
+                        if ui
+                            .interact(
+                                resp.response.rect,
+                                Id::new(format!("theme_card_hw_{:?}", th)),
+                                Sense::click(),
+                            )
+                            .clicked()
+                        {
+                            self.current_theme = th;
+                            self.theme_dirty = true;
+                            *ACTIVE_PALETTE.write().unwrap() = th.palette();
+                            self.save_config();
+                            ui.ctx().request_repaint();
                         }
-                    });
+                    }
+                });
 
             ui.add_space(14.0);
             ui.separator();
@@ -6614,72 +6678,177 @@ impl KupoApp {
             section_header(ui, "🔤 Typography & App Font");
             ui.label(
                 RichText::new(
-                    "Change the desktop font family and interface DPI scale (applies in real-time):",
+                    "Select any natively installed Windows font, user gaming font (e.g. Final Fantasy IX fonts), or browse for any custom font file (.ttf / .otf):",
                 )
                 .color(p.text_secondary),
             );
             ui.add_space(6.0);
 
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Font Family:").color(p.text_primary).strong());
-                let prev_font = self.current_font;
-                egui::ComboBox::from_id_salt("app_font_select")
-                    .selected_text(self.current_font.label())
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut self.current_font,
-                            AppFontFamily::Default,
-                            "Default (Built-in)",
-                        );
-                        ui.selectable_value(
-                            &mut self.current_font,
-                            AppFontFamily::SegoeUi,
-                            "Segoe UI (Windows Modern UI)",
-                        );
-                        ui.selectable_value(
-                            &mut self.current_font,
-                            AppFontFamily::Calibri,
-                            "Calibri (Clean Sans)",
-                        );
-                        ui.selectable_value(
-                            &mut self.current_font,
-                            AppFontFamily::Tahoma,
-                            "Tahoma (Compact UI)",
-                        );
-                        ui.selectable_value(
-                            &mut self.current_font,
-                            AppFontFamily::Arial,
-                            "Arial (Universal Standard)",
-                        );
-                        ui.selectable_value(
-                            &mut self.current_font,
-                            AppFontFamily::Consolas,
-                            "Consolas (Monospace Code)",
+            Frame::none()
+                .fill(p.bg_panel)
+                .stroke(Stroke::new(1.0_f32, p.border_color))
+                .rounding(4.0)
+                .inner_margin(Margin::same(12.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.vertical(|ui| {
+                        // Row 1: Font selector combobox, Browse button, Reset button
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("Font Family:").color(p.accent_gold).strong());
+
+                            let current_display = if let Some(ref name) = self.custom_font_name {
+                                format!("{} (Custom)", name)
+                            } else {
+                                self.current_font.label().to_string()
+                            };
+
+                            let mut changed = false;
+                            egui::ComboBox::from_id_salt("app_font_select")
+                                .width(280.0)
+                                .selected_text(&current_display)
+                                .show_ui(ui, |ui| {
+                                    // 1. Built-in & Standard Presets
+                                    ui.label(RichText::new("--- Built-in Presets ---").color(p.accent_cyan).size(11.0));
+                                    if ui.selectable_label(self.custom_font_path.is_none() && self.current_font == AppFontFamily::Default, "Default (Built-in egui)").clicked() {
+                                        self.custom_font_path = None;
+                                        self.custom_font_name = None;
+                                        self.current_font = AppFontFamily::Default;
+                                        changed = true;
+                                    }
+                                    if ui.selectable_label(self.custom_font_path.is_none() && self.current_font == AppFontFamily::SegoeUi, "Segoe UI (Windows Modern UI)").clicked() {
+                                        self.custom_font_path = None;
+                                        self.custom_font_name = None;
+                                        self.current_font = AppFontFamily::SegoeUi;
+                                        changed = true;
+                                    }
+                                    if ui.selectable_label(self.custom_font_path.is_none() && self.current_font == AppFontFamily::Calibri, "Calibri (Clean Sans)").clicked() {
+                                        self.custom_font_path = None;
+                                        self.custom_font_name = None;
+                                        self.current_font = AppFontFamily::Calibri;
+                                        changed = true;
+                                    }
+                                    if ui.selectable_label(self.custom_font_path.is_none() && self.current_font == AppFontFamily::Tahoma, "Tahoma (Compact UI)").clicked() {
+                                        self.custom_font_path = None;
+                                        self.custom_font_name = None;
+                                        self.current_font = AppFontFamily::Tahoma;
+                                        changed = true;
+                                    }
+                                    if ui.selectable_label(self.custom_font_path.is_none() && self.current_font == AppFontFamily::Arial, "Arial (Universal Standard)").clicked() {
+                                        self.custom_font_path = None;
+                                        self.custom_font_name = None;
+                                        self.current_font = AppFontFamily::Arial;
+                                        changed = true;
+                                    }
+                                    if ui.selectable_label(self.custom_font_path.is_none() && self.current_font == AppFontFamily::Consolas, "Consolas (Monospace Code)").clicked() {
+                                        self.custom_font_path = None;
+                                        self.custom_font_name = None;
+                                        self.current_font = AppFontFamily::Consolas;
+                                        changed = true;
+                                    }
+
+                                    // 2. User Installed Fonts (%LOCALAPPDATA%\Microsoft\Windows\Fonts)
+                                    if !self.discovered_user_fonts.is_empty() {
+                                        ui.separator();
+                                        ui.label(RichText::new("--- ★ User Installed Fonts ---").color(p.accent_gold).size(11.0).strong());
+                                        for (font_name, font_path) in &self.discovered_user_fonts {
+                                            let is_selected = self.custom_font_path.as_ref() == Some(font_path);
+                                            if ui.selectable_label(is_selected, format!("★ {}", font_name)).clicked() {
+                                                self.custom_font_path = Some(font_path.clone());
+                                                self.custom_font_name = Some(font_name.clone());
+                                                self.current_font = AppFontFamily::Custom;
+                                                changed = true;
+                                            }
+                                        }
+                                    }
+
+                                    // 3. Windows System Fonts (C:\Windows\Fonts)
+                                    if !self.discovered_system_fonts.is_empty() {
+                                        ui.separator();
+                                        ui.label(RichText::new("--- Windows System Fonts ---").color(p.accent_blue).size(11.0));
+                                        for (font_name, font_path) in &self.discovered_system_fonts {
+                                            let is_selected = self.custom_font_path.as_ref() == Some(font_path);
+                                            if ui.selectable_label(is_selected, font_name).clicked() {
+                                                self.custom_font_path = Some(font_path.clone());
+                                                self.custom_font_name = Some(font_name.clone());
+                                                self.current_font = AppFontFamily::Custom;
+                                                changed = true;
+                                            }
+                                        }
+                                    }
+                                });
+
+                            if changed {
+                                self.font_dirty = true;
+                                self.save_config();
+                                ui.ctx().request_repaint();
+                            }
+
+                            ui.add_space(8.0);
+
+                            // Browse Font File button
+                            if ui.button("Browse Font File... (.ttf / .otf)").clicked() {
+                                let mut dlg = rfd::FileDialog::new()
+                                    .set_title("Select TrueType / OpenType Font (.ttf / .otf)")
+                                    .add_filter("Font Files (*.ttf;*.otf)", &["ttf", "otf"]);
+
+                                if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+                                    let user_fonts = PathBuf::from(local_app_data).join(r"Microsoft\Windows\Fonts");
+                                    if user_fonts.is_dir() {
+                                        dlg = dlg.set_directory(&user_fonts);
+                                    } else {
+                                        dlg = dlg.set_directory(r"C:\Windows\Fonts");
+                                    }
+                                } else {
+                                    dlg = dlg.set_directory(r"C:\Windows\Fonts");
+                                }
+
+                                if let Some(file) = dlg.pick_file() {
+                                    let name = file
+                                        .file_stem()
+                                        .and_then(|s| s.to_str())
+                                        .unwrap_or("Custom Font")
+                                        .to_string();
+                                    self.custom_font_name = Some(name);
+                                    self.custom_font_path = Some(file);
+                                    self.current_font = AppFontFamily::Custom;
+                                    self.font_dirty = true;
+                                    self.save_config();
+                                    ui.ctx().request_repaint();
+                                }
+                            }
+
+                            // Reset to Default button
+                            if ui.button("Reset to Default").clicked() {
+                                self.custom_font_path = None;
+                                self.custom_font_name = None;
+                                self.current_font = AppFontFamily::Default;
+                                self.font_dirty = true;
+                                self.save_config();
+                                ui.ctx().request_repaint();
+                            }
+                        });
+
+                        ui.add_space(8.0);
+
+                        // Row 2: Active font information and live sample preview
+                        let font_details = if let Some(ref path) = self.custom_font_path {
+                            format!("Active Font: {} ({})", self.custom_font_name.as_deref().unwrap_or("Custom"), path.display())
+                        } else {
+                            format!("Active Font: {}", self.current_font.label())
+                        };
+
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(font_details).size(11.0).color(p.accent_cyan).monospace());
+                        });
+
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Sample Preview: The quick brown fox jumps over the lazy dog (0123456789) — FINAL FANTASY IX")
+                                .size(13.0)
+                                .color(p.text_primary),
                         );
                     });
-                if self.current_font != prev_font {
-                    self.font_dirty = true;
-                    self.save_config();
-                }
-
-                ui.add_space(24.0);
-                ui.label(RichText::new("UI Zoom / Scale:").color(p.text_primary).strong());
-                let prev_scale = self.ui_scale;
-                ui.add(
-                    egui::Slider::new(&mut self.ui_scale, 0.8..=1.5)
-                        .step_by(0.05)
-                        .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
-                );
-                if (self.ui_scale - prev_scale).abs() > 0.001 {
-                    self.font_dirty = true;
-                    self.save_config();
-                }
-                if ui.small_button("Reset (100%)").clicked() {
-                    self.ui_scale = 1.0;
-                    self.font_dirty = true;
-                    self.save_config();
-                }
-            });
+                });
 
             ui.add_space(14.0);
             ui.separator();
