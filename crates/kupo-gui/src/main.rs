@@ -6338,98 +6338,112 @@ impl KupoApp {
                 AppTheme::DarkMagenta,
             ];
 
-            let avail_w = ui.available_width().max(300.0);
-            let num_cols = ((avail_w + 10.0) / 220.0).floor().clamp(1.0, 6.0) as usize;
-            let spacing = 10.0;
-            let card_w = ((avail_w - (num_cols as f32 - 1.0) * spacing) / num_cols as f32).max(160.0);
-            let card_h = 108.0;
+            let cols = if ui.available_width() >= 760.0 { 3 } else { 2 };
+            let card_w = if cols == 3 {
+                ((ui.available_width() - 24.0) / 3.0).min(320.0).max(220.0)
+            } else {
+                ((ui.available_width() - 12.0) / 2.0).min(340.0).max(200.0)
+            };
+            let card_h = 98.0;
 
-            for chunk in themes.chunks(num_cols) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = spacing;
-                    for &th in chunk {
+            egui::Grid::new("themes_card_grid")
+                .num_columns(cols)
+                .spacing([12.0, 10.0])
+                .show(ui, |ui| {
+                    for (i, &th) in themes.iter().enumerate() {
                         let th_p = th.palette();
                         let is_active = self.current_theme == th;
 
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(card_w, card_h), Sense::click());
-                        let is_hovered = resp.hovered();
-
-                        let bg_col = if is_active {
-                            th_p.bg_selected
-                        } else if is_hovered {
-                            th_p.bg_surface
-                        } else {
-                            th_p.bg_panel
-                        };
-                        let border_col = if is_active {
-                            th_p.border_active
-                        } else if is_hovered {
-                            th_p.accent_blue
-                        } else {
-                            th_p.border_color
-                        };
-                        let stroke_w = if is_active { 2.0 } else { 1.0 };
-
-                        ui.painter().rect_filled(rect, 4.0, bg_col);
-                        ui.painter().rect_stroke(rect, 4.0, Stroke::new(stroke_w, border_col));
-
-                        ui.allocate_ui_at_rect(rect.shrink(10.0), |card_ui| {
-                            card_ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(th_p.name)
-                                        .color(if is_active {
-                                            th_p.accent_gold
-                                        } else {
-                                            th_p.text_primary
-                                        })
-                                        .strong(),
-                                );
+                        let resp = Frame::none()
+                            .fill(if is_active {
+                                th_p.bg_selected
+                            } else {
+                                th_p.bg_surface
+                            })
+                            .stroke(Stroke::new(
+                                if is_active { 2.0 } else { 1.0 },
                                 if is_active {
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    th_p.border_active
+                                } else {
+                                    th_p.border_color
+                                },
+                            ))
+                            .rounding(4.0)
+                            .inner_margin(Margin::same(10.0))
+                            .show(ui, |ui| {
+                                ui.set_width(card_w);
+                                ui.set_height(card_h);
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
                                         ui.label(
-                                            RichText::new("ACTIVE")
-                                                .color(th_p.accent_green)
-                                                .strong()
-                                                .size(10.0),
+                                            RichText::new(th_p.name)
+                                                .color(if is_active {
+                                                    th_p.accent_gold
+                                                } else {
+                                                    th_p.text_primary
+                                                })
+                                                .strong(),
                                         );
+                                        if is_active {
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    ui.label(
+                                                        RichText::new("ACTIVE")
+                                                            .color(th_p.accent_green)
+                                                            .strong()
+                                                            .size(10.0),
+                                                    );
+                                                },
+                                            );
+                                        }
                                     });
-                                }
-                            });
-                            card_ui.label(
-                                RichText::new(th_p.description)
-                                    .color(th_p.text_secondary)
-                                    .size(11.0),
-                            );
-                            card_ui.add_space(4.0);
-                            card_ui.horizontal(|card_ui| {
-                                for col in [
-                                    th_p.bg_root,
-                                    th_p.bg_panel,
-                                    th_p.border_active,
-                                    th_p.accent_primary,
-                                ] {
-                                    let (swatch_rect, _) =
-                                        card_ui.allocate_exact_size(Vec2::new(22.0, 14.0), Sense::hover());
-                                    card_ui.painter().rect_filled(swatch_rect, 2.0, col);
-                                    card_ui.painter().rect_stroke(
-                                        swatch_rect,
-                                        2.0,
-                                        Stroke::new(1.0, th_p.border_color),
+                                    ui.label(
+                                        RichText::new(th_p.description)
+                                            .color(th_p.text_secondary)
+                                            .size(11.0),
                                     );
-                                }
+                                    ui.add_space(4.0);
+                                    // Swatches
+                                    ui.horizontal(|ui| {
+                                        for col in [
+                                            th_p.bg_root,
+                                            th_p.bg_panel,
+                                            th_p.border_active,
+                                            th_p.accent_primary,
+                                        ] {
+                                            let (rect, _) =
+                                                ui.allocate_exact_size(Vec2::new(22.0, 14.0), Sense::hover());
+                                            ui.painter().rect_filled(rect, 2.0, col);
+                                            ui.painter().rect_stroke(
+                                                rect,
+                                                2.0,
+                                                Stroke::new(1.0, th_p.border_color),
+                                            );
+                                        }
+                                    });
+                                });
                             });
-                        });
 
-                        if resp.clicked() {
+                        if ui
+                            .interact(
+                                resp.response.rect,
+                                Id::new(format!("theme_card_grid_{:?}", th)),
+                                Sense::click(),
+                            )
+                            .clicked()
+                        {
                             self.current_theme = th;
                             self.theme_dirty = true;
                             *ACTIVE_PALETTE.write().unwrap() = th.palette();
                             ui.ctx().request_repaint();
                         }
+
+                        if (i + 1) % cols == 0 {
+                            ui.end_row();
+                        }
                     }
                 });
-                ui.add_space(8.0);
-            }
 
             ui.add_space(14.0);
             ui.separator();
