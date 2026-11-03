@@ -2786,13 +2786,15 @@ impl eframe::App for KupoApp {
                             .fill(if is_selected {
                                 BG_SELECTED
                             } else if is_drag_source {
-                                p.bg_root
+                                Color32::from_rgba_premultiplied(14, 18, 28, 160)
                             } else {
                                 p.mem_card_fill
                             })
                             .stroke(Stroke::new(
                                 if is_selected { 1.5_f32 } else { 1.0_f32 },
-                                if is_selected {
+                                if is_drag_source {
+                                    p.accent_gold.linear_multiply(0.6)
+                                } else if is_selected {
                                     BORDER_ACTIVE
                                 } else {
                                     p.mem_card_stroke
@@ -2906,15 +2908,46 @@ impl eframe::App for KupoApp {
                             }
                         }
 
-                        // Highlight slot if hovered by dragged item
+                        // High-visibility drop target visual cue when dragging over an active slot
                         if self.dragging_party_item.is_some() && !is_drag_source {
                             if let Some(pos) = mouse_pos {
                                 if card.response.rect.contains(pos) {
+                                    // 1. Vibrant drop zone highlight fill
+                                    ui.painter().rect_filled(
+                                        card.response.rect,
+                                        3.0,
+                                        Color32::from_rgba_premultiplied(30, 70, 130, 110),
+                                    );
+                                    // 2. Bold glowing border
                                     ui.painter().rect_stroke(
                                         card.response.rect,
                                         3.0,
-                                        Stroke::new(2.0_f32, p.accent_gold),
+                                        Stroke::new(2.5_f32, p.accent_gold),
                                     );
+
+                                    // 3. Informative action pill badge
+                                    let (action_label, pill_bg, pill_fg) = if member.is_none() {
+                                        (format!("📥 Deploy to P{}", p_idx + 1), p.accent_cyan, Color32::BLACK)
+                                    } else if let Some(DraggedPartyItem::ActiveSlot(_)) = self.dragging_party_item {
+                                        (format!("⇄ Swap with P{}", p_idx + 1), p.accent_gold, Color32::BLACK)
+                                    } else {
+                                        (format!("⇄ Replace P{} (Bench)", p_idx + 1), p.accent_orange, Color32::WHITE)
+                                    };
+
+                                    let badge_center = Pos2::new(
+                                        card.response.rect.right() - 80.0,
+                                        card.response.rect.center().y,
+                                    );
+                                    let pill_rect = Rect::from_center_size(badge_center, Vec2::new(140.0, 22.0));
+                                    ui.painter().rect_filled(pill_rect, 11.0, pill_bg);
+                                    ui.painter().text(
+                                        pill_rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        action_label,
+                                        FontId::proportional(11.0),
+                                        pill_fg,
+                                    );
+
                                     if is_releasing {
                                         drop_onto_slot = Some(p_idx);
                                     }
@@ -2938,7 +2971,8 @@ impl eframe::App for KupoApp {
                     // SECTION 2: RESERVE ROSTER (BENCH — NOT IN ACTIVE PARTY)
                     // =========================================================
                     let reserve_chars: Vec<(usize, i32, i32, String, u8)> = all_chars
-                        .into_iter()
+                        .iter()
+                        .cloned()
                         .filter(|(_, cid, _, _, _)| !ed.party_slots.contains(cid))
                         .collect();
 
@@ -2972,7 +3006,7 @@ impl eframe::App for KupoApp {
 
                                 let row = Frame::none()
                                     .fill(if is_this_reserve_dragged {
-                                        p.bg_root
+                                        Color32::from_rgba_premultiplied(14, 18, 28, 160)
                                     } else if selected {
                                         BG_SELECTED
                                     } else {
@@ -2981,7 +3015,7 @@ impl eframe::App for KupoApp {
                                     .stroke(Stroke::new(
                                         1.0_f32,
                                         if is_this_reserve_dragged {
-                                            p.accent_gold
+                                            p.accent_gold.linear_multiply(0.6)
                                         } else if selected {
                                             BORDER_ACTIVE
                                         } else {
@@ -3060,15 +3094,34 @@ impl eframe::App for KupoApp {
                             }
                         });
 
-                    // Check drop onto reserve roster to bench active member
-                    if let Some(DraggedPartyItem::ActiveSlot(_)) = self.dragging_party_item {
+                    // Check drop onto reserve roster to bench active member with rich visual cues
+                    if let Some(DraggedPartyItem::ActiveSlot(src_slot)) = self.dragging_party_item {
                         if let Some(pos) = mouse_pos {
                             if scroll_resp.inner_rect.contains(pos) {
+                                ui.painter().rect_filled(
+                                    scroll_resp.inner_rect,
+                                    4.0,
+                                    Color32::from_rgba_premultiplied(20, 50, 95, 90),
+                                );
                                 ui.painter().rect_stroke(
                                     scroll_resp.inner_rect,
-                                    3.0,
-                                    Stroke::new(2.0_f32, p.accent_blue),
+                                    4.0,
+                                    Stroke::new(2.5_f32, p.accent_cyan),
                                 );
+
+                                let banner_rect = Rect::from_min_size(
+                                    Pos2::new(scroll_resp.inner_rect.min.x + 12.0, scroll_resp.inner_rect.min.y + 8.0),
+                                    Vec2::new(scroll_resp.inner_rect.width() - 24.0, 26.0),
+                                );
+                                ui.painter().rect_filled(banner_rect, 13.0, p.accent_cyan);
+                                ui.painter().text(
+                                    banner_rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    format!("📥 Drop anywhere here to Bench P{}", src_slot + 1),
+                                    FontId::proportional(11.5),
+                                    Color32::BLACK,
+                                );
+
                                 if is_releasing {
                                     drop_onto_bench = true;
                                 }
@@ -3122,52 +3175,85 @@ impl eframe::App for KupoApp {
                         self.dragging_party_item = None;
                     }
 
-                    // Floating preview badge under cursor while dragging
+                    // Floating Character Card following cursor while dragging
                     if let Some(drag_item) = self.dragging_party_item {
                         ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
                         if let Some(pos) = mouse_pos {
-                            let preview_text = match drag_item {
+                            let dragged_char_info = match drag_item {
                                 DraggedPartyItem::ActiveSlot(p_idx) => {
                                     let cid = ed.party_slots[p_idx];
-                                    ed.characters.iter().find(|c| c.slot_no == cid)
-                                        .map(|c| format!("P{}: {}", p_idx + 1, c.name))
-                                        .unwrap_or_else(|| format!("P{}: Empty Slot", p_idx + 1))
+                                    all_chars
+                                        .iter()
+                                        .find(|(_, c_id, ..)| *c_id == cid)
+                                        .map(|(_, s_no, ser_no, name, lvl)| (*s_no, *ser_no, name.clone(), *lvl, format!("P{}", p_idx + 1)))
                                 }
-                                DraggedPartyItem::ReserveChar(cid, _) => {
-                                    ed.characters.iter().find(|c| c.slot_no == cid)
-                                        .map(|c| format!("Reserve: {}", c.name))
-                                        .unwrap_or_else(|| "Reserve Member".to_string())
+                                DraggedPartyItem::ReserveChar(cid, _char_idx) => {
+                                    all_chars
+                                        .iter()
+                                        .find(|(_, c_id, ..)| *c_id == cid)
+                                        .map(|(_, s_no, ser_no, name, lvl)| (*s_no, *ser_no, name.clone(), *lvl, "Reserve".to_string()))
                                 }
                             };
 
-                            egui::Area::new(Id::new("floating_party_dnd_badge"))
-                                .fixed_pos(pos + Vec2::new(14.0, 14.0))
-                                .order(egui::Order::Tooltip)
-                                .interactable(false)
-                                .show(ctx, |ui| {
-                                    Frame::none()
-                                        .fill(p.bg_panel)
-                                        .stroke(Stroke::new(1.5_f32, p.accent_gold))
-                                        .rounding(4.0)
-                                        .inner_margin(Margin::symmetric(10.0, 6.0))
-                                        .shadow(egui::epaint::Shadow {
-                                            offset: Vec2::new(0.0, 4.0),
-                                            blur: 8.0,
-                                            spread: 0.0,
-                                            color: Color32::from_black_alpha(180),
-                                        })
-                                        .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.label(RichText::new("⠿").color(p.accent_gold).size(13.0));
-                                                ui.label(
-                                                    RichText::new(preview_text)
-                                                        .color(p.accent_gold)
-                                                        .strong()
-                                                        .size(12.5),
-                                                );
+                            if let Some((s_no, ser_no, name, lvl, badge)) = dragged_char_info {
+                                egui::Area::new(Id::new("floating_party_dnd_card"))
+                                    .fixed_pos(pos - Vec2::new(35.0, 24.0))
+                                    .order(egui::Order::Tooltip)
+                                    .interactable(false)
+                                    .show(ctx, |ui| {
+                                        Frame::none()
+                                            .fill(Color32::from_rgba_premultiplied(14, 18, 30, 235))
+                                            .stroke(Stroke::new(2.0_f32, p.accent_gold))
+                                            .rounding(5.0)
+                                            .inner_margin(Margin::symmetric(10.0, 6.0))
+                                            .shadow(egui::epaint::Shadow {
+                                                offset: Vec2::new(0.0, 8.0),
+                                                blur: 16.0,
+                                                spread: 2.0,
+                                                color: Color32::from_black_alpha(220),
+                                            })
+                                            .show(ui, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    draw_portrait(
+                                                        ui,
+                                                        &self.mod_env,
+                                                        &self.portrait_textures,
+                                                        s_no,
+                                                        ser_no,
+                                                        Vec2::new(30.0, 42.0),
+                                                    );
+                                                    ui.vertical(|ui| {
+                                                        ui.horizontal(|ui| {
+                                                            ui.label(
+                                                                RichText::new(format!("[{}]", badge))
+                                                                    .size(11.0)
+                                                                    .color(p.accent_gold)
+                                                                    .strong(),
+                                                            );
+                                                            ui.label(
+                                                                RichText::new(name)
+                                                                    .size(12.5)
+                                                                    .color(Color32::WHITE)
+                                                                    .strong(),
+                                                            );
+                                                        });
+                                                        ui.horizontal(|ui| {
+                                                            ui.label(
+                                                                RichText::new(format!("Lv.{:02} | ID {:02}", lvl, s_no))
+                                                                    .size(10.5)
+                                                                    .color(p.text_secondary),
+                                                            );
+                                                            ui.label(
+                                                                RichText::new("✦ Dragging")
+                                                                    .size(10.0)
+                                                                    .color(p.accent_cyan),
+                                                            );
+                                                        });
+                                                    });
+                                                });
                                             });
-                                        });
-                                });
+                                    });
+                            }
                         }
                     }
 
