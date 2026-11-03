@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui::{
-    self, Align, Color32, ColorImage, FontId, Frame, Id, Layout, Margin, RichText, ScrollArea,
+    self, Align, Color32, ColorImage, FontId, Frame, Id, Layout, Margin, Pos2, Rect, RichText, ScrollArea,
     Sense, Stroke, TextureHandle, TextureOptions, Vec2,
 };
 use egui_extras::{Column, TableBuilder};
@@ -2802,81 +2802,58 @@ impl eframe::App for KupoApp {
                             .inner_margin(Margin::symmetric(6.0, 4.0))
                             .outer_margin(Margin::symmetric(0.0, 1.5))
                             .show(ui, |ui| {
+                                let mut bench_btn_rect = None;
                                 ui.horizontal(|ui| {
                                     if let Some(&(c_idx, slot_no, serial_no, ref name, level)) =
                                         member
                                     {
-                                        // 1. Bench button on the far right
-                                        let mut bench_clicked = false;
+                                        draw_portrait(
+                                            ui,
+                                            &self.mod_env,
+                                            &self.portrait_textures,
+                                            slot_no,
+                                            serial_no,
+                                            Vec2::new(30.0, 42.0),
+                                        );
+                                        ui.vertical(|ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new(format!("P{}:", p_idx + 1))
+                                                        .size(11.0)
+                                                        .color(ACCENT_GOLD)
+                                                        .strong(),
+                                                );
+                                                ui.label(
+                                                    RichText::new(name)
+                                                        .size(12.5)
+                                                        .color(TEXT_PRIMARY)
+                                                        .strong(),
+                                                );
+                                            });
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "Lv.{:02} | ID {:02}",
+                                                    level, slot_no
+                                                ))
+                                                .size(10.5)
+                                                .color(TEXT_SECONDARY),
+                                            );
+                                        });
+
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
-                                                if ui
+                                                let btn = ui
                                                     .button("Bench")
                                                     .on_hover_text(
                                                         "Remove from Active Party to Reserve Roster",
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    bench_clicked = true;
+                                                    );
+                                                if btn.clicked() {
+                                                    remove_party_slot = Some(p_idx);
                                                 }
+                                                bench_btn_rect = Some(btn.rect);
                                             },
                                         );
-
-                                        // 2. Entire card body is draggable & clickable
-                                        let card_body = ui.horizontal(|ui| {
-                                            ui.set_width(ui.available_width());
-                                            draw_portrait(
-                                                ui,
-                                                &self.mod_env,
-                                                &self.portrait_textures,
-                                                slot_no,
-                                                serial_no,
-                                                Vec2::new(30.0, 42.0),
-                                            );
-                                            ui.vertical(|ui| {
-                                                ui.horizontal(|ui| {
-                                                    ui.label(
-                                                        RichText::new(format!("P{}:", p_idx + 1))
-                                                          .size(11.0)
-                                                          .color(ACCENT_GOLD)
-                                                          .strong(),
-                                                    );
-                                                    ui.label(
-                                                        RichText::new(name)
-                                                          .size(12.5)
-                                                          .color(TEXT_PRIMARY)
-                                                          .strong(),
-                                                    );
-                                                });
-                                                ui.label(
-                                                    RichText::new(format!(
-                                                        "Lv.{:02} | ID {:02}",
-                                                        level, slot_no
-                                                    ))
-                                                    .size(10.5)
-                                                    .color(TEXT_SECONDARY),
-                                                );
-                                            });
-                                        }).response;
-
-                                        let interact = ui.interact(
-                                            card_body.rect,
-                                            Id::new(("active_card_drag_click", p_idx)),
-                                            Sense::click_and_drag(),
-                                        );
-                                        if interact.hovered() && self.dragging_party_item.is_none() {
-                                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-                                        }
-                                        if interact.clicked() {
-                                            select_char = Some(c_idx);
-                                        }
-                                        if interact.drag_started() {
-                                            start_drag_item = Some(DraggedPartyItem::ActiveSlot(p_idx));
-                                        }
-                                        if bench_clicked {
-                                            remove_party_slot = Some(p_idx);
-                                        }
                                     } else {
                                         draw_sprite_portrait(
                                             ui,
@@ -2903,7 +2880,31 @@ impl eframe::App for KupoApp {
                                         });
                                     }
                                 });
+                                bench_btn_rect
                             });
+
+                        if let Some(&(c_idx, ..)) = member {
+                            let card_rect = card.response.rect;
+                            let max_x = card.inner.map(|r| r.min.x - 2.0).unwrap_or(card_rect.max.x);
+                            let drag_rect = Rect::from_min_max(
+                                card_rect.min,
+                                Pos2::new(max_x, card_rect.max.y),
+                            );
+                            let interact = ui.interact(
+                                drag_rect,
+                                Id::new(("active_card_drag_click", p_idx)),
+                                Sense::click_and_drag(),
+                            );
+                            if interact.hovered() && self.dragging_party_item.is_none() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                            }
+                            if interact.clicked() {
+                                select_char = Some(c_idx);
+                            }
+                            if interact.drag_started() {
+                                start_drag_item = Some(DraggedPartyItem::ActiveSlot(p_idx));
+                            }
+                        }
 
                         // Highlight slot if hovered by dragged item
                         if self.dragging_party_item.is_some() && !is_drag_source {
@@ -2969,7 +2970,7 @@ impl eframe::App for KupoApp {
                                 let selected = self.selected_char_idx == *idx;
                                 let is_this_reserve_dragged = self.dragging_party_item == Some(DraggedPartyItem::ReserveChar(*slot_no, *idx));
 
-                                let _row = Frame::none()
+                                let row = Frame::none()
                                     .fill(if is_this_reserve_dragged {
                                         p.bg_root
                                     } else if selected {
@@ -2991,72 +2992,71 @@ impl eframe::App for KupoApp {
                                     .inner_margin(Margin::symmetric(6.0, 4.0))
                                     .outer_margin(Margin::symmetric(0.0, 1.5))
                                     .show(ui, |ui| {
+                                        let mut plus_party_rect = None;
                                         ui.horizontal(|ui| {
-                                            // 1. Action button (+ Party) on far right
-                                            let mut plus_party_clicked = false;
+                                            draw_portrait(
+                                                ui,
+                                                &self.mod_env,
+                                                &self.portrait_textures,
+                                                *slot_no,
+                                                *serial_no,
+                                                Vec2::new(30.0, 42.0),
+                                            );
+                                            ui.vertical(|ui| {
+                                                ui.label(
+                                                    RichText::new(name)
+                                                        .size(12.5)
+                                                        .color(TEXT_PRIMARY)
+                                                        .strong(),
+                                                );
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "Lv.{:02} | ID {:02}",
+                                                        level, slot_no
+                                                    ))
+                                                    .size(10.5)
+                                                    .color(TEXT_SECONDARY),
+                                                );
+                                            });
+
                                             ui.with_layout(
                                                 Layout::right_to_left(Align::Center),
                                                 |ui| {
-                                                    if ui
+                                                    let btn = ui
                                                         .button("+ Party")
                                                         .on_hover_text(
                                                             "Move character into Active Party (fills next empty slot or replaces slot 4)",
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        plus_party_clicked = true;
+                                                        );
+                                                    if btn.clicked() {
+                                                        add_to_party_cid = Some((*slot_no, *idx));
                                                     }
+                                                    plus_party_rect = Some(btn.rect);
                                                 },
                                             );
-
-                                            // 2. Entire card body is draggable & clickable
-                                            let card_body = ui.horizontal(|ui| {
-                                                ui.set_width(ui.available_width());
-                                                draw_portrait(
-                                                    ui,
-                                                    &self.mod_env,
-                                                    &self.portrait_textures,
-                                                    *slot_no,
-                                                    *serial_no,
-                                                    Vec2::new(30.0, 42.0),
-                                                );
-                                                ui.vertical(|ui| {
-                                                    ui.label(
-                                                        RichText::new(name)
-                                                            .size(12.5)
-                                                            .color(TEXT_PRIMARY)
-                                                            .strong(),
-                                                    );
-                                                    ui.label(
-                                                        RichText::new(format!(
-                                                            "Lv.{:02} | ID {:02}",
-                                                            level, slot_no
-                                                        ))
-                                                        .size(10.5)
-                                                        .color(TEXT_SECONDARY),
-                                                    );
-                                                });
-                                            }).response;
-
-                                            let interact = ui.interact(
-                                                card_body.rect,
-                                                Id::new(("reserve_card_drag_click", *idx)),
-                                                Sense::click_and_drag(),
-                                            );
-                                            if interact.hovered() && self.dragging_party_item.is_none() {
-                                                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-                                            }
-                                            if interact.clicked() {
-                                                select_char = Some(*idx);
-                                            }
-                                            if interact.drag_started() {
-                                                start_drag_item = Some(DraggedPartyItem::ReserveChar(*slot_no, *idx));
-                                            }
-                                            if plus_party_clicked {
-                                                add_to_party_cid = Some((*slot_no, *idx));
-                                            }
                                         });
+                                        plus_party_rect
                                     });
+
+                                let row_rect = row.response.rect;
+                                let max_x = row.inner.map(|r| r.min.x - 2.0).unwrap_or(row_rect.max.x);
+                                let drag_rect = Rect::from_min_max(
+                                    row_rect.min,
+                                    Pos2::new(max_x, row_rect.max.y),
+                                );
+                                let interact = ui.interact(
+                                    drag_rect,
+                                    Id::new(("reserve_card_drag_click", *idx)),
+                                    Sense::click_and_drag(),
+                                );
+                                if interact.hovered() && self.dragging_party_item.is_none() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                                }
+                                if interact.clicked() {
+                                    select_char = Some(*idx);
+                                }
+                                if interact.drag_started() {
+                                    start_drag_item = Some(DraggedPartyItem::ReserveChar(*slot_no, *idx));
+                                }
                             }
                         });
 
