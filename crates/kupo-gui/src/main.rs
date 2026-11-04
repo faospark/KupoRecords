@@ -6781,32 +6781,30 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
                                     .color(TEXT_PRIMARY)
                                     .strong(),
                             );
-                            Frame::none()
+                            ui.add(
+                                egui::Button::new(
+                                    RichText::new(format!("v{}", pkg.version))
+                                        .size(11.0)
+                                        .color(p.mem_header_stroke)
+                                        .strong(),
+                                )
                                 .fill(p.mem_header_fill)
                                 .stroke(Stroke::new(1.0_f32, p.mem_header_stroke))
                                 .rounding(2.0)
-                                .inner_margin(Margin::symmetric(6.0, 2.0))
-                                .show(ui, |ui| {
-                                    ui.label(
-                                        RichText::new(format!("v{}", pkg.version))
-                                            .size(11.0)
-                                            .color(p.mem_header_stroke)
-                                            .strong(),
-                                    );
-                                });
-                            Frame::none()
+                                .sense(Sense::hover()),
+                            );
+                            ui.add(
+                                egui::Button::new(
+                                    RichText::new(&pkg.category)
+                                        .size(11.0)
+                                        .color(p.van_header_stroke)
+                                        .strong(),
+                                )
                                 .fill(p.van_header_fill)
                                 .stroke(Stroke::new(1.0_f32, p.van_header_stroke))
                                 .rounding(2.0)
-                                .inner_margin(Margin::symmetric(6.0, 2.0))
-                                .show(ui, |ui| {
-                                    ui.label(
-                                        RichText::new(&pkg.category)
-                                            .size(11.0)
-                                            .color(p.van_header_stroke)
-                                            .strong(),
-                                    );
-                                });
+                                .sense(Sense::hover()),
+                            );
                         });
 
                         ui.add_space(3.0);
@@ -6816,9 +6814,8 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
                                     .size(11.5)
                                     .color(TEXT_SECONDARY),
                             );
-                            ui.label(RichText::new("•").size(11.5).color(TEXT_SECONDARY));
                             let folder_label = ui.label(
-                                RichText::new(format!("Folder: {}", pkg.folder_id))
+                                RichText::new(format!("• Folder: {}", pkg.folder_id))
                                     .size(11.5)
                                     .color(ACCENT_BLUE)
                                     .monospace(),
@@ -6831,16 +6828,15 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
                                 ));
                             }
                             if !pkg.release_date.is_empty() {
-                                ui.label(RichText::new("•").size(11.5).color(TEXT_SECONDARY));
                                 ui.label(
-                                    RichText::new(format!("Date: {}", pkg.release_date))
+                                    RichText::new(format!("• Date: {}", pkg.release_date))
                                         .size(11.5)
                                         .color(TEXT_SECONDARY),
                                 );
                             }
                         });
 
-                        ui.add_space(4.0);
+                        ui.add_space(5.0);
                         ui.horizontal_wrapped(|ui| {
                             if let Some(ref root) = self.mod_env.game_root {
                                 let mod_dir = root.join(&pkg.folder_id);
@@ -6855,29 +6851,29 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
                                     .args(["/C", "start", "", &pkg.website])
                                     .spawn();
                             }
+                        });
 
-                            ui.separator();
+                        ui.add_space(2.0);
+                        let stats_badge = |ui: &mut egui::Ui, label: &str, count: usize, col: Color32| {
+                            ui.add(
+                                egui::Button::new(
+                                    RichText::new(format!("{}: {}", label, count))
+                                        .size(11.0)
+                                        .color(col)
+                                        .strong(),
+                                )
+                                .fill(BG_INPUT)
+                                .stroke(Stroke::new(1.0_f32, col))
+                                .rounding(2.0)
+                                .sense(Sense::hover()),
+                            );
+                        };
 
-                            let stats_pill = |ui: &mut egui::Ui, label: &str, count: usize, col: Color32| {
-                                Frame::none()
-                                    .fill(BG_INPUT)
-                                    .stroke(Stroke::new(1.0_f32, col))
-                                    .rounding(2.0)
-                                    .inner_margin(Margin::symmetric(5.0, 2.0))
-                                    .show(ui, |ui| {
-                                        ui.label(
-                                            RichText::new(format!("{}: {}", label, count))
-                                                .size(11.0)
-                                                .color(col)
-                                                .strong(),
-                                        );
-                                    });
-                            };
-
-                            stats_pill(ui, "Sub-Mods", pkg.active_submods.len(), ACCENT_GOLD);
-                            stats_pill(ui, "Items", pkg.contributed_items, ACCENT_GREEN);
-                            stats_pill(ui, "Abilities", pkg.contributed_abilities, ACCENT_BLUE);
-                            stats_pill(ui, "Characters", pkg.contributed_characters, ACCENT_CYAN);
+                        ui.horizontal_wrapped(|ui| {
+                            stats_badge(ui, "Sub-Mods", pkg.active_submods.len(), ACCENT_GOLD);
+                            stats_badge(ui, "Items", pkg.contributed_items, ACCENT_GREEN);
+                            stats_badge(ui, "Abilities", pkg.contributed_abilities, ACCENT_BLUE);
+                            stats_badge(ui, "Characters", pkg.contributed_characters, ACCENT_CYAN);
                         });
                     };
 
