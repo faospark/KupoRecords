@@ -3287,8 +3287,8 @@ impl eframe::App for KupoApp {
         if self.editor.is_some() && self.active_tab == EditorTab::ActiveMods {
             egui::SidePanel::left("active_mods_sidebar")
                 .resizable(true)
-                .default_width(310.0)
-                .min_width(270.0)
+                .default_width(290.0)
+                .min_width(220.0)
                 .max_width(390.0)
                 .frame(
                     Frame::none()
@@ -6591,7 +6591,7 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
         #[allow(non_snake_case)] let ACCENT_GOLD = p.accent_gold;
         #[allow(non_snake_case)] let ACCENT_GREEN = p.accent_green;
         #[allow(non_snake_case)] let _ACCENT_ORANGE = p.accent_orange;
-        #[allow(non_snake_case)] let _ACCENT_CYAN = p.accent_cyan;
+        #[allow(non_snake_case)] let ACCENT_CYAN = p.accent_cyan;
         if self.mod_env.mod_packages.is_empty() {
             section_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -6608,456 +6608,691 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
             self.selected_mod_idx = 0;
         }
 
-        // Top Environment Summary Banner
-        section_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("MEMORIA MOD ENVIRONMENT SUMMARY")
-                            .size(11.5)
-                            .color(ACCENT_GOLD)
-                            .strong(),
-                    );
-                    ui.label(
-                        RichText::new(format!(
-                            "Game Root: {}  |  Active Portrait Atlas: {}",
-                            self.mod_env
-                                .game_root
-                                .as_ref()
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_else(|| "Unknown".into()),
-                            self.mod_env
-                                .portrait_atlas_path
-                                .as_ref()
-                                .and_then(|p| {
-                                    self.mod_env
-                                        .game_root
-                                        .as_ref()
-                                        .and_then(|r| p.strip_prefix(r).ok())
-                                })
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_else(|| "Default".into())
-                        ))
-                        .size(11.5)
-                        .color(TEXT_SECONDARY),
-                    );
-                });
+        egui::ScrollArea::vertical()
+            .id_salt("active_mods_main_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let avail_w = ui.available_width();
 
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if let Some(ref root) = self.mod_env.game_root {
-                        let ini_path = root.join("Memoria.ini");
-                        if ui.button("Open Memoria.ini").clicked() && ini_path.exists() {
-                            let _ = std::process::Command::new("notepad").arg(&ini_path).spawn();
-                        }
-                        if ui.button("Open Game Folder").clicked() {
-                            let _ = std::process::Command::new("explorer").arg(root).spawn();
-                        }
-                    }
-                });
-            });
-        });
-
-        ui.add_space(8.0);
-
-        let pkg = self.mod_env.mod_packages[self.selected_mod_idx].clone();
-
-        // Selected Mod Package Header Card (with Preview Image if present)
-        section_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                if let Some(tex) = self.mod_preview_textures.get(&pkg.folder_id) {
-                    Frame::none()
-                        .fill(BG_INPUT)
-                        .stroke(Stroke::new(1.0_f32, BORDER_COLOR))
-                        .rounding(2.0)
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::Image::new(tex).fit_to_exact_size(Vec2::new(180.0, 102.0)),
-                            );
-                        });
-                    ui.add_space(8.0);
-                }
-
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!("#{:02}", pkg.priority_rank))
-                                .size(15.0)
-                                .color(ACCENT_GOLD)
-                                .monospace()
-                                .strong(),
-                        );
-                        ui.label(
-                            RichText::new(&pkg.display_name)
-                                .size(17.0)
-                                .color(TEXT_PRIMARY)
-                                .strong(),
-                        );
-                        Frame::none()
-                            .fill(p.mem_header_fill)
-                            .stroke(Stroke::new(1.0_f32, p.mem_header_stroke))
-                            .rounding(2.0)
-                            .inner_margin(Margin::symmetric(6.0, 2.0))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(format!("v{}", pkg.version))
-                                        .size(11.0)
-                                        .color(p.mem_header_stroke)
-                                        .strong(),
-                                );
-                            });
-                        Frame::none()
-                            .fill(p.van_header_fill)
-                            .stroke(Stroke::new(1.0_f32, p.van_header_stroke))
-                            .rounding(2.0)
-                            .inner_margin(Margin::symmetric(6.0, 2.0))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(&pkg.category)
-                                        .size(11.0)
-                                        .color(p.van_header_stroke)
-                                        .strong(),
-                                );
-                            });
-                    });
-
-                    ui.add_space(2.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "Author: {}   |   Folder: {}\\{}   |   Release Date: {}",
-                            pkg.author,
-                            self.mod_env
-                                .game_root
-                                .as_ref()
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_default(),
-                            pkg.folder_id,
-                            if pkg.release_date.is_empty() {
-                                "—"
-                            } else {
-                                &pkg.release_date
-                            }
-                        ))
-                        .size(11.5)
-                        .color(TEXT_SECONDARY),
-                    );
-
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        if let Some(ref root) = self.mod_env.game_root {
-                            let mod_dir = root.join(&pkg.folder_id);
-                            if ui.button("Open Mod Folder in Explorer").clicked()
-                                && mod_dir.exists()
-                            {
-                                let _ = std::process::Command::new("explorer")
-                                    .arg(&mod_dir)
-                                    .spawn();
-                            }
-                        }
-                        if !pkg.website.is_empty() && ui.button("Open Mod Webpage").clicked() {
-                            let _ = std::process::Command::new("cmd")
-                                .args(["/C", "start", "", &pkg.website])
-                                .spawn();
-                        }
-
-                        ui.separator();
-                        ui.label(
-                            RichText::new(format!(
-                                "Active Sub-Mods: {}   |   Contributed Items: {}   |   Abilities: {}   |   Characters: {}",
-                                pkg.active_submods.len(),
-                                pkg.contributed_items,
-                                pkg.contributed_abilities,
-                                pkg.contributed_characters
-                            ))
-                            .size(11.5)
-                            .color(ACCENT_GREEN)
-                            .strong(),
-                        );
-                    });
-                });
-            });
-        });
-
-        ui.add_space(6.0);
-
-        // Sub-navigation for the selected Mod Package
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(
-                &mut self.mod_inspector_tab,
-                ModInspectorTab::SubMods,
-                RichText::new(format!(
-                    "Enabled Sub-Mods & Options ({})",
-                    pkg.active_submods.len()
-                ))
-                .strong(),
-            );
-            ui.selectable_value(
-                &mut self.mod_inspector_tab,
-                ModInspectorTab::ContributedData,
-                RichText::new(format!(
-                    "Injected Game Assets ({})",
-                    pkg.contributed_items + pkg.contributed_abilities + pkg.contributed_characters
-                ))
-                .strong(),
-            );
-            ui.selectable_value(
-                &mut self.mod_inspector_tab,
-                ModInspectorTab::DescriptionAndNotes,
-                RichText::new("Description & Patch Notes").strong(),
-            );
-        });
-        ui.separator();
-
-        match self.mod_inspector_tab {
-            ModInspectorTab::SubMods => {
+                // Top Environment Summary Banner
                 section_frame().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    section_header(
-                        ui,
-                        &format!(
-                            "ACTIVE SUB-MODS & FEATURES FOR {}",
-                            pkg.display_name.to_uppercase()
-                        ),
-                    );
-                    if pkg.active_submods.is_empty() {
-                        ui.label(
-                            RichText::new(
-                                "This mod package is active via its base root folder (no separate sub-mod folders enabled).",
-                            )
-                            .color(TEXT_SECONDARY),
-                        );
+                    if avail_w >= 780.0 {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    RichText::new("MEMORIA MOD ENVIRONMENT SUMMARY")
+                                        .size(11.5)
+                                        .color(ACCENT_GOLD)
+                                        .strong(),
+                                );
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        RichText::new("Game Root:")
+                                            .size(11.5)
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                    let root_disp = self
+                                        .mod_env
+                                        .game_root
+                                        .as_ref()
+                                        .map(|p| p.display().to_string())
+                                        .unwrap_or_else(|| "Unknown".into());
+                                    ui.label(
+                                        RichText::new(root_disp)
+                                            .size(11.5)
+                                            .color(TEXT_PRIMARY),
+                                    );
+                                    ui.label(RichText::new("|").color(TEXT_SECONDARY));
+                                    ui.label(
+                                        RichText::new("Active Portrait Atlas:")
+                                            .size(11.5)
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                    let atlas_disp = self
+                                        .mod_env
+                                        .portrait_atlas_path
+                                        .as_ref()
+                                        .and_then(|p| {
+                                            self.mod_env
+                                                .game_root
+                                                .as_ref()
+                                                .and_then(|r| p.strip_prefix(r).ok())
+                                        })
+                                        .map(|p| p.display().to_string())
+                                        .unwrap_or_else(|| "Default".into());
+                                    ui.label(
+                                        RichText::new(atlas_disp)
+                                            .size(11.5)
+                                            .color(ACCENT_BLUE),
+                                    );
+                                });
+                            });
+
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if let Some(ref root) = self.mod_env.game_root {
+                                    let ini_path = root.join("Memoria.ini");
+                                    if ui.button("Open Memoria.ini").clicked() && ini_path.exists() {
+                                        let _ = std::process::Command::new("notepad")
+                                            .arg(&ini_path)
+                                            .spawn();
+                                    }
+                                    if ui.button("Open Game Folder").clicked() {
+                                        let _ = std::process::Command::new("explorer")
+                                            .arg(root)
+                                            .spawn();
+                                    }
+                                }
+                            });
+                        });
                     } else {
-                        let avail_h = ui.available_height().max(220.0);
-                        TableBuilder::new(ui)
-                            .striped(true)
-                            .cell_layout(Layout::left_to_right(Align::Center))
-                            .column(Column::exact(65.0))
-                            .column(Column::exact(220.0))
-                            .column(Column::exact(230.0))
-                            .column(Column::remainder())
-                            .max_scroll_height(avail_h)
-                            .header(22.0, |mut header| {
-                                header.col(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("MEMORIA MOD ENVIRONMENT SUMMARY")
+                                    .size(11.5)
+                                    .color(ACCENT_GOLD)
+                                    .strong(),
+                            );
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new("Game Root:")
+                                        .size(11.5)
+                                        .color(TEXT_SECONDARY),
+                                );
+                                let root_disp = self
+                                    .mod_env
+                                    .game_root
+                                    .as_ref()
+                                    .map(|p| p.display().to_string())
+                                    .unwrap_or_else(|| "Unknown".into());
+                                ui.label(
+                                    RichText::new(root_disp)
+                                        .size(11.5)
+                                        .color(TEXT_PRIMARY),
+                                );
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new("Active Portrait Atlas:")
+                                        .size(11.5)
+                                        .color(TEXT_SECONDARY),
+                                );
+                                let atlas_disp = self
+                                    .mod_env
+                                    .portrait_atlas_path
+                                    .as_ref()
+                                    .and_then(|p| {
+                                        self.mod_env
+                                            .game_root
+                                            .as_ref()
+                                            .and_then(|r| p.strip_prefix(r).ok())
+                                    })
+                                    .map(|p| p.display().to_string())
+                                    .unwrap_or_else(|| "Default".into());
+                                ui.label(
+                                    RichText::new(atlas_disp)
+                                        .size(11.5)
+                                        .color(ACCENT_BLUE),
+                                );
+                            });
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                if let Some(ref root) = self.mod_env.game_root {
+                                    if ui.button("Open Game Folder").clicked() {
+                                        let _ = std::process::Command::new("explorer")
+                                            .arg(root)
+                                            .spawn();
+                                    }
+                                    let ini_path = root.join("Memoria.ini");
+                                    if ui.button("Open Memoria.ini").clicked() && ini_path.exists() {
+                                        let _ = std::process::Command::new("notepad")
+                                            .arg(&ini_path)
+                                            .spawn();
+                                    }
+                                }
+                            });
+                        });
+                    }
+                });
+
+                ui.add_space(8.0);
+
+                let pkg = self.mod_env.mod_packages[self.selected_mod_idx].clone();
+
+                // Selected Mod Package Header Card (with Preview Image if present)
+                section_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let has_tex = self.mod_preview_textures.get(&pkg.folder_id).is_some();
+                    let side_by_side = has_tex && avail_w >= 640.0;
+
+                    let render_details = |ui: &mut egui::Ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!("#{:02}", pkg.priority_rank))
+                                    .size(15.0)
+                                    .color(ACCENT_GOLD)
+                                    .monospace()
+                                    .strong(),
+                            );
+                            ui.label(
+                                RichText::new(&pkg.display_name)
+                                    .size(16.0)
+                                    .color(TEXT_PRIMARY)
+                                    .strong(),
+                            );
+                            Frame::none()
+                                .fill(p.mem_header_fill)
+                                .stroke(Stroke::new(1.0_f32, p.mem_header_stroke))
+                                .rounding(2.0)
+                                .inner_margin(Margin::symmetric(6.0, 2.0))
+                                .show(ui, |ui| {
                                     ui.label(
-                                        RichText::new("Load #").color(TEXT_SECONDARY).strong(),
-                                    );
-                                });
-                                header.col(|ui| {
-                                    ui.label(
-                                        RichText::new("Feature / Option Name")
-                                            .color(TEXT_SECONDARY)
+                                        RichText::new(format!("v{}", pkg.version))
+                                            .size(11.0)
+                                            .color(p.mem_header_stroke)
                                             .strong(),
                                     );
                                 });
-                                header.col(|ui| {
+                            Frame::none()
+                                .fill(p.van_header_fill)
+                                .stroke(Stroke::new(1.0_f32, p.van_header_stroke))
+                                .rounding(2.0)
+                                .inner_margin(Margin::symmetric(6.0, 2.0))
+                                .show(ui, |ui| {
                                     ui.label(
-                                        RichText::new("Sub-Folder Path")
-                                            .color(TEXT_SECONDARY)
+                                        RichText::new(&pkg.category)
+                                            .size(11.0)
+                                            .color(p.van_header_stroke)
                                             .strong(),
                                     );
                                 });
-                                header.col(|ui| {
-                                    ui.label(
-                                        RichText::new("Feature Description")
-                                            .color(TEXT_SECONDARY)
-                                            .strong(),
-                                    );
-                                });
-                            })
-                            .body(|body| {
-                                body.rows(24.0, pkg.active_submods.len(), |mut row| {
-                                    let sub = &pkg.active_submods[row.index()];
-                                    row.col(|ui| {
+                        });
+
+                        ui.add_space(3.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!("Author: {}", pkg.author))
+                                    .size(11.5)
+                                    .color(TEXT_SECONDARY),
+                            );
+                            ui.label(RichText::new("•").size(11.5).color(TEXT_SECONDARY));
+                            let folder_label = ui.label(
+                                RichText::new(format!("Folder: {}", pkg.folder_id))
+                                    .size(11.5)
+                                    .color(ACCENT_BLUE)
+                                    .monospace(),
+                            );
+                            if let Some(ref root) = self.mod_env.game_root {
+                                folder_label.on_hover_text(format!(
+                                    "Full Path: {}\\{}",
+                                    root.display(),
+                                    pkg.folder_id
+                                ));
+                            }
+                            if !pkg.release_date.is_empty() {
+                                ui.label(RichText::new("•").size(11.5).color(TEXT_SECONDARY));
+                                ui.label(
+                                    RichText::new(format!("Date: {}", pkg.release_date))
+                                        .size(11.5)
+                                        .color(TEXT_SECONDARY),
+                                );
+                            }
+                        });
+
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if let Some(ref root) = self.mod_env.game_root {
+                                let mod_dir = root.join(&pkg.folder_id);
+                                if ui.button("📁 Open Mod Folder").clicked() && mod_dir.exists() {
+                                    let _ = std::process::Command::new("explorer")
+                                        .arg(&mod_dir)
+                                        .spawn();
+                                }
+                            }
+                            if !pkg.website.is_empty() && ui.button("🌐 Webpage").clicked() {
+                                let _ = std::process::Command::new("cmd")
+                                    .args(["/C", "start", "", &pkg.website])
+                                    .spawn();
+                            }
+
+                            ui.separator();
+
+                            let stats_pill = |ui: &mut egui::Ui, label: &str, count: usize, col: Color32| {
+                                Frame::none()
+                                    .fill(BG_INPUT)
+                                    .stroke(Stroke::new(1.0_f32, col))
+                                    .rounding(2.0)
+                                    .inner_margin(Margin::symmetric(5.0, 2.0))
+                                    .show(ui, |ui| {
                                         ui.label(
-                                            RichText::new(format!(
-                                                "#{:02}",
-                                                sub.global_priority_index
-                                            ))
-                                            .color(ACCENT_GOLD)
-                                            .monospace()
-                                            .strong(),
+                                            RichText::new(format!("{}: {}", label, count))
+                                                .size(11.0)
+                                                .color(col)
+                                                .strong(),
                                         );
                                     });
-                                    row.col(|ui| {
-                                        ui.label(
-                                            RichText::new(&sub.name).color(TEXT_PRIMARY).strong(),
+                            };
+
+                            stats_pill(ui, "Sub-Mods", pkg.active_submods.len(), ACCENT_GOLD);
+                            stats_pill(ui, "Items", pkg.contributed_items, ACCENT_GREEN);
+                            stats_pill(ui, "Abilities", pkg.contributed_abilities, ACCENT_BLUE);
+                            stats_pill(ui, "Characters", pkg.contributed_characters, ACCENT_CYAN);
+                        });
+                    };
+
+                    if side_by_side {
+                        ui.horizontal(|ui| {
+                            if let Some(tex) = self.mod_preview_textures.get(&pkg.folder_id) {
+                                Frame::none()
+                                    .fill(BG_INPUT)
+                                    .stroke(Stroke::new(1.0_f32, BORDER_COLOR))
+                                    .rounding(2.0)
+                                    .show(ui, |ui| {
+                                        ui.add(
+                                            egui::Image::new(tex)
+                                                .fit_to_exact_size(Vec2::new(180.0, 102.0)),
                                         );
                                     });
-                                    row.col(|ui| {
-                                        ui.label(
-                                            RichText::new(&sub.sub_path)
-                                                .color(ACCENT_BLUE)
-                                                .monospace(),
-                                        );
-                                    });
-                                    row.col(|ui| {
-                                        ui.label(
-                                            RichText::new(if sub.description.is_empty() {
-                                                "—"
-                                            } else {
-                                                &sub.description
+                                ui.add_space(8.0);
+                            }
+                            ui.vertical(|ui| {
+                                render_details(ui);
+                            });
+                        });
+                    } else {
+                        if let Some(tex) = self.mod_preview_textures.get(&pkg.folder_id) {
+                            Frame::none()
+                                .fill(BG_INPUT)
+                                .stroke(Stroke::new(1.0_f32, BORDER_COLOR))
+                                .rounding(2.0)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Image::new(tex)
+                                            .fit_to_exact_size(Vec2::new(180.0, 102.0)),
+                                    );
+                                });
+                            ui.add_space(6.0);
+                        }
+                        render_details(ui);
+                    }
+                });
+
+                ui.add_space(6.0);
+
+                // Sub-navigation for the selected Mod Package
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(
+                        &mut self.mod_inspector_tab,
+                        ModInspectorTab::SubMods,
+                        RichText::new(format!(
+                            "Enabled Sub-Mods & Options ({})",
+                            pkg.active_submods.len()
+                        ))
+                        .strong(),
+                    );
+                    ui.selectable_value(
+                        &mut self.mod_inspector_tab,
+                        ModInspectorTab::ContributedData,
+                        RichText::new(format!(
+                            "Injected Game Assets ({})",
+                            pkg.contributed_items
+                                + pkg.contributed_abilities
+                                + pkg.contributed_characters
+                        ))
+                        .strong(),
+                    );
+                    ui.selectable_value(
+                        &mut self.mod_inspector_tab,
+                        ModInspectorTab::DescriptionAndNotes,
+                        RichText::new("Description & Patch Notes").strong(),
+                    );
+                });
+                ui.separator();
+
+                match self.mod_inspector_tab {
+                    ModInspectorTab::SubMods => {
+                        section_frame().show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            section_header(
+                                ui,
+                                &format!(
+                                    "ACTIVE SUB-MODS & FEATURES FOR {}",
+                                    pkg.display_name.to_uppercase()
+                                ),
+                            );
+                            if pkg.active_submods.is_empty() {
+                                ui.label(
+                                    RichText::new(
+                                        "This mod package is active via its base root folder (no separate sub-mod folders enabled).",
+                                    )
+                                    .color(TEXT_SECONDARY),
+                                );
+                            } else {
+                                let avail_h = ui.available_height().clamp(200.0, 420.0);
+                                ScrollArea::horizontal()
+                                    .id_salt("submods_horiz_scroll")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        TableBuilder::new(ui)
+                                            .striped(true)
+                                            .cell_layout(Layout::left_to_right(Align::Center))
+                                            .column(Column::exact(60.0))
+                                            .column(Column::initial(180.0).at_least(140.0).resizable(true))
+                                            .column(Column::initial(180.0).at_least(140.0).resizable(true))
+                                            .column(Column::remainder().at_least(160.0))
+                                            .max_scroll_height(avail_h)
+                                            .header(22.0, |mut header| {
+                                                header.col(|ui| {
+                                                    ui.label(
+                                                        RichText::new("Load #")
+                                                            .color(TEXT_SECONDARY)
+                                                            .strong(),
+                                                    );
+                                                });
+                                                header.col(|ui| {
+                                                    ui.label(
+                                                        RichText::new("Feature / Option Name")
+                                                            .color(TEXT_SECONDARY)
+                                                            .strong(),
+                                                    );
+                                                });
+                                                header.col(|ui| {
+                                                    ui.label(
+                                                        RichText::new("Sub-Folder Path")
+                                                            .color(TEXT_SECONDARY)
+                                                            .strong(),
+                                                    );
+                                                });
+                                                header.col(|ui| {
+                                                    ui.label(
+                                                        RichText::new("Feature Description")
+                                                            .color(TEXT_SECONDARY)
+                                                            .strong(),
+                                                    );
+                                                });
                                             })
+                                            .body(|body| {
+                                                body.rows(
+                                                    24.0,
+                                                    pkg.active_submods.len(),
+                                                    |mut row| {
+                                                        let sub =
+                                                            &pkg.active_submods[row.index()];
+                                                        row.col(|ui| {
+                                                            ui.label(
+                                                                RichText::new(format!(
+                                                                    "#{:02}",
+                                                                    sub.global_priority_index
+                                                                ))
+                                                                .color(ACCENT_GOLD)
+                                                                .monospace()
+                                                                .strong(),
+                                                            );
+                                                        });
+                                                        row.col(|ui| {
+                                                            ui.label(
+                                                                RichText::new(&sub.name)
+                                                                    .color(TEXT_PRIMARY)
+                                                                    .strong(),
+                                                            );
+                                                        });
+                                                        row.col(|ui| {
+                                                            ui.label(
+                                                                RichText::new(&sub.sub_path)
+                                                                    .color(ACCENT_BLUE)
+                                                                    .monospace(),
+                                                            );
+                                                        });
+                                                        row.col(|ui| {
+                                                            ui.label(
+                                                                RichText::new(
+                                                                    if sub.description.is_empty() {
+                                                                        "—"
+                                                                    } else {
+                                                                        &sub.description
+                                                                    },
+                                                                )
+                                                                .color(TEXT_SECONDARY),
+                                                            );
+                                                        });
+                                                    },
+                                                );
+                                            });
+                                    });
+                            }
+                        });
+                    }
+
+                    ModInspectorTab::ContributedData => {
+                        section_frame().show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            section_header(
+                                ui,
+                                &format!(
+                                    "GAME ASSETS OVERRIDDEN OR ADDED BY {}",
+                                    pkg.display_name.to_uppercase()
+                                ),
+                            );
+                            let prefix = format!("{}/", pkg.folder_id);
+                            let mut asset_rows: Vec<(&str, String, String, String)> = Vec::new();
+
+                            for (&id, ch) in &self.mod_env.character_params {
+                                if ch.source_mod == pkg.folder_id
+                                    || ch.source_mod.starts_with(&prefix)
+                                {
+                                    asset_rows.push((
+                                        "Character",
+                                        format!("Char ID {:02}", id),
+                                        ch.display_name.clone(),
+                                        ch.source_mod.clone(),
+                                    ));
+                                }
+                            }
+                            for (&id, sa) in &self.mod_env.support_abilities {
+                                if sa.source_mod == pkg.folder_id
+                                    || sa.source_mod.starts_with(&prefix)
+                                {
+                                    asset_rows.push((
+                                        "Support Ability",
+                                        format!("SA:{:02} ({} Gems)", id, sa.gems_count),
+                                        sa.name.clone(),
+                                        sa.source_mod.clone(),
+                                    ));
+                                }
+                            }
+                            for (&id, it) in &self.mod_env.items {
+                                if it.source_mod == pkg.folder_id
+                                    || it.source_mod.starts_with(&prefix)
+                                {
+                                    asset_rows.push((
+                                        "Item / Gear",
+                                        format!("Item #{:03}", id),
+                                        it.name.clone(),
+                                        it.source_mod.clone(),
+                                    ));
+                                }
+                            }
+
+                            if asset_rows.is_empty() {
+                                ui.label(
+                                    RichText::new(
+                                        "This mod primarily modifies UI textures, sounds, shaders, or scripts rather than CSV item/character tables.",
+                                    )
+                                    .color(TEXT_SECONDARY),
+                                );
+                            } else {
+                                let avail_h = ui.available_height().clamp(200.0, 420.0);
+                                ScrollArea::horizontal()
+                                    .id_salt("contributed_horiz_scroll")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        TableBuilder::new(ui)
+                                            .striped(true)
+                                            .cell_layout(Layout::left_to_right(Align::Center))
+                                            .column(Column::exact(110.0))
+                                            .column(Column::initial(120.0).at_least(90.0).resizable(true))
+                                            .column(Column::initial(200.0).at_least(140.0).resizable(true))
+                                            .column(Column::remainder().at_least(140.0))
+                                            .max_scroll_height(avail_h)
+                                            .header(22.0, |mut header| {
+                                                header.col(|ui| {
+                                                    ui.label(
+                                                        RichText::new("Asset Type")
+                                                            .color(TEXT_SECONDARY)
+                                                            .strong(),
+                                                    );
+                                                });
+                                                header.col(|ui| {
+                                                    ui.label(
+                                                        RichText::new("Record ID")
+                                                            .color(TEXT_SECONDARY)
+                                                            .strong(),
+                                                    );
+                                                });
+                                                header.col(|ui| {
+                                                    ui.label(
+                                                        RichText::new("Name")
+                                                            .color(TEXT_SECONDARY)
+                                                            .strong(),
+                                                    );
+                                                });
+                                                header.col(|ui| {
+                                                    ui.label(
+                                                        RichText::new("Source Layer")
+                                                            .color(TEXT_SECONDARY)
+                                                            .strong(),
+                                                    );
+                                                });
+                                            })
+                                            .body(|body| {
+                                                body.rows(24.0, asset_rows.len(), |mut row| {
+                                                    let (kind, ref rec_id, ref name, ref layer) =
+                                                        asset_rows[row.index()];
+                                                    row.col(|ui| {
+                                                        ui.label(
+                                                            RichText::new(kind)
+                                                                .color(ACCENT_GOLD)
+                                                                .strong(),
+                                                        );
+                                                    });
+                                                    row.col(|ui| {
+                                                        ui.label(
+                                                            RichText::new(rec_id)
+                                                                .color(TEXT_SECONDARY)
+                                                                .monospace(),
+                                                        );
+                                                    });
+                                                    row.col(|ui| {
+                                                        ui.label(
+                                                            RichText::new(name)
+                                                                .color(TEXT_PRIMARY)
+                                                                .strong(),
+                                                        );
+                                                    });
+                                                    row.col(|ui| {
+                                                        ui.label(
+                                                            RichText::new(layer)
+                                                                .color(ACCENT_BLUE),
+                                                        );
+                                                    });
+                                                });
+                                            });
+                                    });
+                            }
+                        });
+                    }
+
+                    ModInspectorTab::DescriptionAndNotes => {
+                        let avail_w = ui.available_width();
+                        if avail_w >= 720.0 {
+                            ui.columns(2, |cols| {
+                                section_frame().show(&mut cols[0], |ui| {
+                                    ui.set_width(ui.available_width());
+                                    section_header(ui, "MOD DESCRIPTION");
+                                    ScrollArea::vertical()
+                                        .id_salt("mod_desc_scroll")
+                                        .max_height(350.0)
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new(if pkg.description.is_empty() {
+                                                    "No description provided in ModDescription.xml."
+                                                } else {
+                                                    &pkg.description
+                                                })
+                                                .size(12.5)
+                                                .color(TEXT_PRIMARY),
+                                            );
+                                        });
+                                });
+
+                                section_frame().show(&mut cols[1], |ui| {
+                                    ui.set_width(ui.available_width());
+                                    section_header(ui, "PATCH NOTES & CHANGELOG");
+                                    ScrollArea::vertical()
+                                        .id_salt("mod_notes_scroll")
+                                        .max_height(350.0)
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new(if pkg.patch_notes.is_empty() {
+                                                    "No patch notes listed in ModDescription.xml."
+                                                } else {
+                                                    &pkg.patch_notes
+                                                })
+                                                .size(12.0)
+                                                .color(TEXT_SECONDARY),
+                                            );
+                                        });
+                                });
+                            });
+                        } else {
+                            section_frame().show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                section_header(ui, "MOD DESCRIPTION");
+                                ScrollArea::vertical()
+                                    .id_salt("mod_desc_scroll_stacked")
+                                    .max_height(250.0)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(if pkg.description.is_empty() {
+                                                "No description provided in ModDescription.xml."
+                                            } else {
+                                                &pkg.description
+                                            })
+                                            .size(12.5)
+                                            .color(TEXT_PRIMARY),
+                                        );
+                                    });
+                            });
+
+                            ui.add_space(8.0);
+
+                            section_frame().show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                section_header(ui, "PATCH NOTES & CHANGELOG");
+                                ScrollArea::vertical()
+                                    .id_salt("mod_notes_scroll_stacked")
+                                    .max_height(250.0)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(if pkg.patch_notes.is_empty() {
+                                                "No patch notes listed in ModDescription.xml."
+                                            } else {
+                                                &pkg.patch_notes
+                                            })
+                                            .size(12.0)
                                             .color(TEXT_SECONDARY),
                                         );
                                     });
-                                });
                             });
-                    }
-                });
-            }
-
-            ModInspectorTab::ContributedData => {
-                section_frame().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    section_header(
-                        ui,
-                        &format!(
-                            "GAME ASSETS OVERRIDDEN OR ADDED BY {}",
-                            pkg.display_name.to_uppercase()
-                        ),
-                    );
-                    let prefix = format!("{}/", pkg.folder_id);
-                    let mut asset_rows: Vec<(&str, String, String, String)> = Vec::new();
-
-                    for (&id, ch) in &self.mod_env.character_params {
-                        if ch.source_mod == pkg.folder_id || ch.source_mod.starts_with(&prefix) {
-                            asset_rows.push((
-                                "Character",
-                                format!("Char ID {:02}", id),
-                                ch.display_name.clone(),
-                                ch.source_mod.clone(),
-                            ));
                         }
                     }
-                    for (&id, sa) in &self.mod_env.support_abilities {
-                        if sa.source_mod == pkg.folder_id || sa.source_mod.starts_with(&prefix) {
-                            asset_rows.push((
-                                "Support Ability",
-                                format!("SA:{:02} ({} Gems)", id, sa.gems_count),
-                                sa.name.clone(),
-                                sa.source_mod.clone(),
-                            ));
-                        }
-                    }
-                    for (&id, it) in &self.mod_env.items {
-                        if it.source_mod == pkg.folder_id || it.source_mod.starts_with(&prefix) {
-                            asset_rows.push((
-                                "Item / Gear",
-                                format!("Item #{:03}", id),
-                                it.name.clone(),
-                                it.source_mod.clone(),
-                            ));
-                        }
-                    }
-
-                    if asset_rows.is_empty() {
-                        ui.label(
-                            RichText::new(
-                                "This mod primarily modifies UI textures, sounds, shaders, or scripts rather than CSV item/character tables.",
-                            )
-                            .color(TEXT_SECONDARY),
-                        );
-                    } else {
-                        let avail_h = ui.available_height().max(220.0);
-                        TableBuilder::new(ui)
-                            .striped(true)
-                            .cell_layout(Layout::left_to_right(Align::Center))
-                            .column(Column::exact(120.0))
-                            .column(Column::exact(130.0))
-                            .column(Column::exact(240.0))
-                            .column(Column::remainder())
-                            .max_scroll_height(avail_h)
-                            .header(22.0, |mut header| {
-                                header.col(|ui| {
-                                    ui.label(
-                                        RichText::new("Asset Type").color(TEXT_SECONDARY).strong(),
-                                    );
-                                });
-                                header.col(|ui| {
-                                    ui.label(
-                                        RichText::new("Record ID").color(TEXT_SECONDARY).strong(),
-                                    );
-                                });
-                                header.col(|ui| {
-                                    ui.label(RichText::new("Name").color(TEXT_SECONDARY).strong());
-                                });
-                                header.col(|ui| {
-                                    ui.label(
-                                        RichText::new("Source Layer")
-                                            .color(TEXT_SECONDARY)
-                                            .strong(),
-                                    );
-                                });
-                            })
-                            .body(|body| {
-                                body.rows(24.0, asset_rows.len(), |mut row| {
-                                    let (kind, ref rec_id, ref name, ref layer) =
-                                        asset_rows[row.index()];
-                                    row.col(|ui| {
-                                        ui.label(RichText::new(kind).color(ACCENT_GOLD).strong());
-                                    });
-                                    row.col(|ui| {
-                                        ui.label(
-                                            RichText::new(rec_id)
-                                                .color(TEXT_SECONDARY)
-                                                .monospace(),
-                                        );
-                                    });
-                                    row.col(|ui| {
-                                        ui.label(RichText::new(name).color(TEXT_PRIMARY).strong());
-                                    });
-                                    row.col(|ui| {
-                                        ui.label(RichText::new(layer).color(ACCENT_BLUE));
-                                    });
-                                });
-                            });
-                    }
-                });
-            }
-
-            ModInspectorTab::DescriptionAndNotes => {
-                ui.columns(2, |cols| {
-                    section_frame().show(&mut cols[0], |ui| {
-                        ui.set_width(ui.available_width());
-                        section_header(ui, "MOD DESCRIPTION");
-                        ScrollArea::vertical()
-                            .id_salt("mod_desc_scroll")
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(if pkg.description.is_empty() {
-                                        "No description provided in ModDescription.xml."
-                                    } else {
-                                        &pkg.description
-                                    })
-                                    .size(12.5)
-                                    .color(TEXT_PRIMARY),
-                                );
-                            });
-                    });
-
-                    section_frame().show(&mut cols[1], |ui| {
-                        ui.set_width(ui.available_width());
-                        section_header(ui, "PATCH NOTES & CHANGELOG");
-                        ScrollArea::vertical()
-                            .id_salt("mod_notes_scroll")
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(if pkg.patch_notes.is_empty() {
-                                        "No patch notes listed in ModDescription.xml."
-                                    } else {
-                                        &pkg.patch_notes
-                                    })
-                                    .size(12.0)
-                                    .color(TEXT_SECONDARY),
-                                );
-                            });
-                    });
-                });
-            }
-        }
+                }
+            });
     }
 
     fn ui_tab_settings(&mut self, ui: &mut egui::Ui) {
