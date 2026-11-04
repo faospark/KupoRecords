@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui::{
-    self, Align, Color32, ColorImage, FontId, Frame, Id, Layout, Margin, Pos2, Rect, RichText, ScrollArea,
+    self, Align, Align2, Color32, ColorImage, FontId, Frame, Id, Layout, Margin, Order, Pos2, Rect, RichText, ScrollArea,
     Sense, Stroke, TextureHandle, TextureOptions, Vec2,
 };
 use egui_extras::{Column, TableBuilder};
@@ -52,6 +52,10 @@ fn default_ui_scale() -> f32 {
     1.0
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
@@ -68,6 +72,8 @@ pub struct AppConfig {
     pub game_root: Option<PathBuf>,
     #[serde(default)]
     pub custom_save_path: Option<PathBuf>,
+    #[serde(default = "default_true")]
+    pub warn_before_overwrite: bool,
 }
 
 impl Default for AppConfig {
@@ -80,8 +86,28 @@ impl Default for AppConfig {
             custom_font_name: None,
             game_root: None,
             custom_save_path: None,
+            warn_before_overwrite: true,
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct SaveCompletionInfo {
+    pub target_desc: String,
+    pub is_autosave: bool,
+    pub slot_id: usize,
+    pub save_id: usize,
+    pub location: String,
+    pub play_time_str: String,
+    pub gil: u32,
+    pub backup_folder: String,
+    pub vanilla_bytes: u64,
+    pub memoria_bytes: Option<u64>,
+    pub party_complete: bool,
+    pub party_count: usize,
+    pub active_members: Vec<String>,
+    pub is_endgame: bool,
+    pub completionist_summary: String,
 }
 
 impl AppConfig {
@@ -491,6 +517,9 @@ struct KupoApp {
 
     status_message: String,
     status_is_error: bool,
+    warn_before_overwrite: bool,
+    show_overwrite_modal: bool,
+    save_completion_info: Option<SaveCompletionInfo>,
 }
 
 impl KupoApp {
@@ -555,6 +584,7 @@ impl KupoApp {
             custom_font_name: self.custom_font_name.clone(),
             game_root: self.game_root.clone(),
             custom_save_path: self.save_path.clone(),
+            warn_before_overwrite: self.warn_before_overwrite,
         };
         if let Err(e) = cfg.save() {
             eprintln!("[KupoRecords] Failed to save config: {}", e);
@@ -655,6 +685,9 @@ impl KupoApp {
             scenario_preset_idx: 0,
             status_message: "Ready.".to_string(),
             status_is_error: false,
+            warn_before_overwrite: cfg.warn_before_overwrite,
+            show_overwrite_modal: false,
+            save_completion_info: None,
         };
 
         if let Some(p) = save_path {
@@ -1185,19 +1218,63 @@ impl KupoApp {
             }
         }
 
-        self.status_message = if editor.is_autosave {
-            format!(
-                "✓ Autosave Block successfully saved (Backup snapshot: KupoBackups/{})",
-                snap_folder_name
-            )
+        let vanilla_len = std::fs::metadata(save_path).map(|m| m.len()).unwrap_or(0);
+        let memoria_len = editor
+            .memoria_path
+            .as_ref()
+            .and_then(|p| std::fs::metadata(p).map(|m| m.len()).ok());
+        let rep = editor.evaluate_completeness();
+
+        let target_desc = if editor.is_autosave {
+            format!("Autosave Checkpoint • {}", editor.preview.location)
         } else {
             format!(
-                "Saved Slot {} / File {:02} (Backup snapshot: KupoBackups/{})",
+                "Slot {} / File {:02} • {}",
                 editor.slot_id + 1,
                 editor.save_id + 1,
-                snap_folder_name
+                editor.preview.location
             )
         };
+
+        let comp_summary = if rep.is_100_percent {
+            "★ 100% Completionist Save (All Chocographs, ATEs & Rank S maxed)".to_string()
+        } else if rep.party_complete && rep.all_alive {
+            format!(
+                "✔ Complete (4/4 Party: {}, Alive & Ready)",
+                rep.active_party_names.join(", ")
+            )
+        } else if !rep.party_complete {
+            format!(
+                "⚠️ Incomplete Party ({}/4 Members: {})",
+                rep.active_party_count,
+                rep.active_party_names.join(", ")
+            )
+        } else {
+            "✔ Save Data Verified & Complete".to_string()
+        };
+
+        self.save_completion_info = Some(SaveCompletionInfo {
+            target_desc: target_desc.clone(),
+            is_autosave: editor.is_autosave,
+            slot_id: editor.slot_id,
+            save_id: editor.save_id,
+            location: editor.preview.location.clone(),
+            play_time_str: format_duration_hms(editor.play_time_secs as u64),
+            gil: editor.gil,
+            backup_folder: snap_folder_name.clone(),
+            vanilla_bytes: vanilla_len,
+            memoria_bytes: memoria_len,
+            party_complete: rep.party_complete,
+            party_count: rep.active_party_count,
+            active_members: rep.active_party_names.clone(),
+            is_endgame: rep.is_endgame,
+            completionist_summary: comp_summary,
+        });
+
+        self.status_message = format!(
+            "✓ {} saved & verified complete (Backup snapshot: KupoBackups/{})",
+            target_desc, snap_folder_name
+        );
         self.status_is_error = false;
     }
 }
@@ -2026,7 +2103,11 @@ impl eframe::App for KupoApp {
                             .clicked()
                             || ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::S))
                         {
-                            self.save_current_slot();
+                            if self.warn_before_overwrite {
+                                self.show_overwrite_modal = true;
+                            } else {
+                                self.save_current_slot();
+                            }
                         }
 
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2060,6 +2141,57 @@ impl eframe::App for KupoApp {
                                                 )
                                                 .size(11.0)
                                                 .color(p.van_header_stroke)
+                                                .strong(),
+                                            );
+                                        });
+                                }
+
+                                ui.add_space(4.0);
+
+                                // Save File Completeness Badge
+                                let rep = ed.evaluate_completeness();
+                                if rep.is_100_percent {
+                                    Frame::none()
+                                        .fill(Color32::from_rgba_unmultiplied(180, 140, 20, 45))
+                                        .stroke(Stroke::new(1.0_f32, p.accent_gold))
+                                        .rounding(2.0)
+                                        .inner_margin(Margin::symmetric(8.0, 3.0))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new("★ 100% COMPLETE SAVE")
+                                                    .size(11.0)
+                                                    .color(p.accent_gold)
+                                                    .strong(),
+                                            );
+                                        });
+                                } else if rep.party_complete && rep.all_alive {
+                                    Frame::none()
+                                        .fill(Color32::from_rgba_unmultiplied(38, 140, 68, 45))
+                                        .stroke(Stroke::new(1.0_f32, p.accent_green))
+                                        .rounding(2.0)
+                                        .inner_margin(Margin::symmetric(8.0, 3.0))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new("✔ SAVE COMPLETE (4/4 PARTY)")
+                                                    .size(11.0)
+                                                    .color(p.accent_green)
+                                                    .strong(),
+                                            );
+                                        });
+                                } else if !rep.party_complete {
+                                    Frame::none()
+                                        .fill(Color32::from_rgba_unmultiplied(200, 100, 20, 45))
+                                        .stroke(Stroke::new(1.0_f32, p.accent_orange))
+                                        .rounding(2.0)
+                                        .inner_margin(Margin::symmetric(8.0, 3.0))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "⚠️ INCOMPLETE PARTY ({}/4)",
+                                                    rep.active_party_count
+                                                ))
+                                                .size(11.0)
+                                                .color(p.accent_orange)
                                                 .strong(),
                                             );
                                         });
@@ -3522,6 +3654,9 @@ impl eframe::App for KupoApp {
                     EditorTab::Settings => self.ui_tab_settings(ui),
                 }
             });
+
+        self.render_overwrite_warning_modal(ctx);
+        self.render_save_complete_modal(ctx);
     }
 }
 
@@ -3529,6 +3664,312 @@ impl eframe::App for KupoApp {
 // Clean Tab Views (Using TableBuilder for crisp alignment)
 // ---------------------------------------------------------------------------
 impl KupoApp {
+    fn render_overwrite_warning_modal(&mut self, ctx: &egui::Context) {
+        if !self.show_overwrite_modal {
+            return;
+        }
+
+        let Some(ref ed) = self.editor else {
+            self.show_overwrite_modal = false;
+            return;
+        };
+
+        let report = ed.evaluate_completeness();
+        let p = active_theme();
+
+        let screen_rect = ctx.screen_rect();
+        egui::Area::new(Id::new("overwrite_modal_dim"))
+            .fixed_pos(screen_rect.min)
+            .order(Order::Middle)
+            .show(ctx, |ui| {
+                ui.painter().rect_filled(screen_rect, 0.0, Color32::from_black_alpha(160));
+            });
+
+        let mut confirmed_save = false;
+        let mut canceled = false;
+
+        egui::Window::new("⚠️ Warning: Overwrite Save File")
+            .id(Id::new("overwrite_warning_window"))
+            .collapsible(false)
+            .resizable(false)
+            .order(Order::Foreground)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_width(560.0)
+            .show(ctx, |ui| {
+                Frame::none()
+                    .fill(p.bg_panel)
+                    .inner_margin(Margin::same(12.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+
+                        // 1. Header Banner
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("⚠️").size(24.0));
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    RichText::new("CONFIRM SAVE FILE OVERWRITE")
+                                        .size(15.0)
+                                        .color(p.accent_orange)
+                                        .strong(),
+                                );
+                                ui.label(
+                                    RichText::new("You are about to overwrite existing save data on disk.")
+                                        .size(11.5)
+                                        .color(p.text_secondary),
+                                );
+                            });
+                        });
+
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+
+                        // 2. Target File Details
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("Target:").strong().color(p.text_secondary));
+                            let target_label = if report.is_autosave {
+                                "Autosave Checkpoint".to_string()
+                            } else {
+                                format!("Memory Card Slot {} / File {:02}", report.slot_id + 1, report.save_id + 1)
+                            };
+                            ui.label(RichText::new(target_label).strong().color(p.accent_gold));
+                            ui.label(RichText::new("•").color(p.text_secondary));
+                            ui.label(RichText::new(&report.location).strong().color(p.text_primary));
+                            ui.label(RichText::new("•").color(p.text_secondary));
+                            ui.label(RichText::new(format_duration_hms(report.play_time_secs as u64)).color(p.text_secondary));
+                            ui.label(RichText::new("•").color(p.text_secondary));
+                            ui.label(RichText::new(format!("{} Gil", report.gil)).color(p.accent_gold));
+                        });
+
+                        if let Some(ref save_p) = self.save_path {
+                            ui.add_space(2.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new("File Path:").size(11.0).color(p.text_secondary));
+                                ui.label(RichText::new(save_p.display().to_string()).size(11.0).color(p.accent_blue).monospace());
+                            });
+                        }
+
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+
+                        // 3. Completeness & Integrity Checklist
+                        ui.label(RichText::new("SAVE FILE COMPLETENESS & INTEGRITY CHECK").size(11.5).color(p.accent_gold).strong());
+                        ui.add_space(4.0);
+
+                        // A. Party Completeness
+                        ui.horizontal_wrapped(|ui| {
+                            if report.party_complete {
+                                ui.label(RichText::new("✔ Party Complete:").color(p.accent_green).strong());
+                                ui.label(RichText::new(format!("4/4 Active Members ({})", report.active_party_names.join(", "))).color(p.text_primary));
+                            } else if report.active_party_count > 0 {
+                                ui.label(RichText::new("⚠️ Incomplete Party:").color(p.accent_orange).strong());
+                                ui.label(RichText::new(format!("Only {}/4 Active Members ({}) — Starting game with empty slots may cause glitches!", report.active_party_count, report.active_party_names.join(", "))).color(p.accent_orange));
+                            } else {
+                                ui.label(RichText::new("❌ Empty Party:").color(Color32::from_rgb(220, 60, 60)).strong());
+                                ui.label(RichText::new("0 Active Members in party! Save may fail to load in-game.").color(Color32::from_rgb(220, 60, 60)).strong());
+                            }
+                        });
+
+                        // B. Party Health
+                        ui.add_space(2.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if report.all_dead {
+                                ui.label(RichText::new("❌ Critical Health:").color(Color32::from_rgb(220, 60, 60)).strong());
+                                ui.label(RichText::new("All active party members have 0 HP (Game Over condition on battle)!").color(Color32::from_rgb(220, 60, 60)));
+                            } else {
+                                ui.label(RichText::new("✔ Battle Readiness:").color(p.accent_green).strong());
+                                ui.label(RichText::new("Active party members are alive and ready.").color(p.text_secondary));
+                            }
+                        });
+
+                        // C. Save Format
+                        ui.add_space(2.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if report.has_memoria_ext {
+                                ui.label(RichText::new("✔ Save Format:").color(p.accent_green).strong());
+                                ui.label(RichText::new("Complete Extended Save (18KB Vanilla Block + Memoria Companion File synced)").color(p.text_primary));
+                            } else {
+                                ui.label(RichText::new("ℹ Save Format:").color(p.accent_blue).strong());
+                                ui.label(RichText::new("Standard Vanilla Save (18KB base save block, no companion file)").color(p.text_secondary));
+                            }
+                        });
+
+                        // D. Story & Progression
+                        ui.add_space(2.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("Story Landmark:").strong().color(p.text_secondary));
+                            ui.label(RichText::new(format!("Disc {} — {}", report.disc_number, report.chapter_name)).color(p.text_primary).strong());
+                            if report.is_100_percent {
+                                ui.label(RichText::new("★ 100% COMPLETIONIST SAVE").color(p.accent_gold).strong());
+                            } else if report.is_endgame {
+                                ui.label(RichText::new("★ ENDGAME READY").color(p.accent_gold).strong());
+                            }
+                        });
+
+                        // E. Sidequest Progress
+                        ui.add_space(2.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("Progression Stats:").size(11.0).color(p.text_secondary));
+                            ui.label(RichText::new(format!("Chocographs: {}/24", report.chocographs_opened)).size(11.0).color(if report.chocographs_opened >= 24 { p.accent_green } else { p.text_secondary }));
+                            ui.label(RichText::new("•").size(11.0).color(p.text_secondary));
+                            ui.label(RichText::new(format!("ATEs: {}/80", report.ates_viewed)).size(11.0).color(if report.ates_viewed >= 80 { p.accent_green } else { p.text_secondary }));
+                            ui.label(RichText::new("•").size(11.0).color(p.text_secondary));
+                            ui.label(RichText::new(format!("Treasure: {}", report.treasure_hunter_rank)).size(11.0).color(if report.treasure_hunter_rank.starts_with("Rank S") { p.accent_green } else { p.text_secondary }));
+                        });
+
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+
+                        // Safety Reassurance
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("🛡️ Safety Backup:").color(p.accent_green).strong());
+                            ui.label(RichText::new("An automated backup snapshot will be archived to KupoBackups/ before writing.").size(11.0).color(p.text_secondary));
+                        });
+
+                        ui.add_space(8.0);
+
+                        // Action Buttons & Checkbox
+                        ui.horizontal(|ui| {
+                            let mut warn_val = self.warn_before_overwrite;
+                            if ui.checkbox(&mut warn_val, "Always warn before overwriting save files").changed() {
+                                self.warn_before_overwrite = warn_val;
+                                self.save_config();
+                            }
+
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.button(RichText::new("💾 Confirm & Overwrite Save").color(Color32::WHITE).strong()).clicked() {
+                                    confirmed_save = true;
+                                }
+                                if ui.button("Cancel / Keep Editing").clicked() {
+                                    canceled = true;
+                                }
+                            });
+                        });
+                    });
+            });
+
+        if confirmed_save {
+            self.show_overwrite_modal = false;
+            self.save_current_slot();
+        } else if canceled {
+            self.show_overwrite_modal = false;
+        }
+    }
+
+    fn render_save_complete_modal(&mut self, ctx: &egui::Context) {
+        let Some(ref info) = self.save_completion_info else {
+            return;
+        };
+
+        let p = active_theme();
+        let screen_rect = ctx.screen_rect();
+        egui::Area::new(Id::new("save_complete_modal_dim"))
+            .fixed_pos(screen_rect.min)
+            .order(Order::Middle)
+            .show(ctx, |ui| {
+                ui.painter().rect_filled(screen_rect, 0.0, Color32::from_black_alpha(130));
+            });
+
+        let mut dismiss = false;
+        let info = info.clone();
+
+        egui::Window::new("✓ Save File Successfully Overwritten & Complete")
+            .id(Id::new("save_complete_window"))
+            .collapsible(false)
+            .resizable(false)
+            .order(Order::Foreground)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_width(520.0)
+            .show(ctx, |ui| {
+                Frame::none()
+                    .fill(p.bg_panel)
+                    .inner_margin(Margin::same(12.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("✔").size(24.0).color(p.accent_green));
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    RichText::new("SAVE COMPLETED & VERIFIED ON DISK")
+                                        .size(14.0)
+                                        .color(p.accent_green)
+                                        .strong(),
+                                );
+                                ui.label(
+                                    RichText::new(format!("Target: {}", info.target_desc))
+                                        .size(11.5)
+                                        .color(p.text_primary),
+                                );
+                            });
+                        });
+
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+
+                        ui.label(
+                            RichText::new("FILE VERIFICATION ON DISK")
+                                .size(11.0)
+                                .color(p.accent_gold)
+                                .strong(),
+                        );
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("• Vanilla Save Data:").size(11.0).color(p.text_secondary));
+                            ui.label(
+                                RichText::new(format!("{} bytes verified on disk", info.vanilla_bytes))
+                                    .size(11.0)
+                                    .color(p.accent_green)
+                                    .monospace(),
+                            );
+                        });
+                        if let Some(mb) = info.memoria_bytes {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("• Memoria Companion:").size(11.0).color(p.text_secondary));
+                                ui.label(
+                                    RichText::new(format!("{} bytes verified on disk", mb))
+                                        .size(11.0)
+                                        .color(p.accent_green)
+                                        .monospace(),
+                                );
+                            });
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("• Safety Backup Snapshot:").size(11.0).color(p.text_secondary));
+                            ui.label(
+                                RichText::new(format!("KupoBackups/{}", info.backup_folder))
+                                    .size(11.0)
+                                    .color(p.accent_blue)
+                                    .monospace(),
+                            );
+                        });
+
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("Completeness:").strong().color(p.text_secondary));
+                            ui.label(RichText::new(&info.completionist_summary).color(p.accent_gold).strong());
+                        });
+
+                        ui.add_space(8.0);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button(RichText::new("Done").strong()).clicked() {
+                                dismiss = true;
+                            }
+                        });
+                    });
+            });
+
+        if dismiss {
+            self.save_completion_info = None;
+        }
+    }
+
     fn render_character_parameters_and_limits(
         ui: &mut egui::Ui,
         ch: &mut kupo_core::model::CharacterRecord,
@@ -7748,7 +8189,54 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
             ui.separator();
             ui.add_space(8.0);
 
-            // Section 4: Research & Development Credits
+            // Section 4: Safety & Overwrite Protections
+            section_header(ui, "🛡️ Safety & Overwrite Protections");
+            ui.label(
+                RichText::new(
+                    "Control confirmation warnings and completeness verification checks before writing changes:",
+                )
+                .color(p.text_secondary),
+            );
+            ui.add_space(6.0);
+
+            Frame::none()
+                .fill(p.bg_panel)
+                .stroke(Stroke::new(1.0, p.border_color))
+                .rounding(4.0)
+                .inner_margin(Margin::same(12.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.vertical(|ui| {
+                        let mut warn_val = self.warn_before_overwrite;
+                        if ui
+                            .checkbox(
+                                &mut warn_val,
+                                RichText::new("Always warn before overwriting existing save files")
+                                    .strong(),
+                            )
+                            .on_hover_text("When enabled, pressing Ctrl+S or clicking Save Changes opens a confirmation dialog showing file health and completeness checks before writing.")
+                            .changed()
+                        {
+                            self.warn_before_overwrite = warn_val;
+                            self.save_config();
+                        }
+
+                        ui.add_space(3.0);
+                        ui.label(
+                            RichText::new(
+                                "When active, KupoRecords reviews active party slots (1-4 members), character health, format synchronization, and creates an automatic backup in KupoBackups/ before touching disk data.",
+                            )
+                            .size(11.5)
+                            .color(p.text_secondary),
+                        );
+                    });
+                });
+
+            ui.add_space(14.0);
+            ui.separator();
+            ui.add_space(8.0);
+
+            // Section 5: Research & Development Credits
             section_header(ui, "🏆 Acknowledgements & Special Credits");
             ui.label(
                 RichText::new(

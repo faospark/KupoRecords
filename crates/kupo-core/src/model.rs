@@ -1669,6 +1669,87 @@ impl SaveSlotEditor {
             *v = 1;
         }
     }
+
+    pub fn evaluate_completeness(&self) -> SaveCompletenessReport {
+        let mut active_party_names = Vec::new();
+        let mut alive_count = 0;
+        let mut active_count = 0;
+
+        for &slot_id in &self.party_slots {
+            if slot_id >= 0 && slot_id < 255 {
+                active_count += 1;
+                if let Some(ch) = self.characters.iter().find(|c| c.slot_no == slot_id) {
+                    active_party_names.push(format!("{} (Lv{})", ch.name, ch.level));
+                    if ch.cur_hp > 0 {
+                        alive_count += 1;
+                    }
+                } else {
+                    active_party_names.push(format!("Slot {}", slot_id));
+                }
+            }
+        }
+
+        let party_complete = active_count == 4;
+        let all_alive = active_count > 0 && alive_count == active_count;
+        let all_dead = active_count > 0 && alive_count == 0;
+        let is_endgame = self.scenario_counter >= 11600;
+        let chocographs_found = self.chocographs_found_count();
+        let chocographs_opened = self.chocographs_opened_count();
+        let ates_viewed = self.ate_viewed_count();
+        let treasure_hunter_rank = self.treasure_hunter_rank();
+        let is_100_percent = is_endgame
+            && chocographs_opened >= 24
+            && ates_viewed >= 80
+            && treasure_hunter_rank.starts_with("Rank S");
+
+        SaveCompletenessReport {
+            is_autosave: self.is_autosave,
+            slot_id: self.slot_id,
+            save_id: self.save_id,
+            location: self.preview.location.clone(),
+            play_time_secs: self.play_time_secs,
+            gil: self.gil,
+            active_party_names,
+            active_party_count: active_count,
+            party_complete,
+            all_alive,
+            all_dead,
+            has_memoria_ext: self.has_memoria_ext,
+            disc_number: self.disc_number(),
+            chapter_name: self.scenario_chapter_name(),
+            is_endgame,
+            chocographs_found,
+            chocographs_opened,
+            ates_viewed,
+            treasure_hunter_rank,
+            is_100_percent,
+        }
+    }
+}
+
+/// Completeness and integrity evaluation of a save slot.
+#[derive(Debug, Clone)]
+pub struct SaveCompletenessReport {
+    pub is_autosave: bool,
+    pub slot_id: usize,
+    pub save_id: usize,
+    pub location: String,
+    pub play_time_secs: f64,
+    pub gil: u32,
+    pub active_party_names: Vec<String>,
+    pub active_party_count: usize,
+    pub party_complete: bool,
+    pub all_alive: bool,
+    pub all_dead: bool,
+    pub has_memoria_ext: bool,
+    pub disc_number: u8,
+    pub chapter_name: &'static str,
+    pub is_endgame: bool,
+    pub chocographs_found: u32,
+    pub chocographs_opened: u32,
+    pub ates_viewed: usize,
+    pub treasure_hunter_rank: &'static str,
+    pub is_100_percent: bool,
 }
 
 /// Metadata describing canonical Active Time Events (ATE).
