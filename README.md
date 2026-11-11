@@ -156,9 +156,9 @@ To link KupoRecords directly into your game installation:
 
 KupoRecords is made possible by the dedication and research of the Final Fantasy IX modding community:
 
-- **[gjoerulv](https://forums.qhimm.com/index.php?action=profile;u=3668)** — Author of the foundational PC/Steam Final Fantasy IX Save Format reverse-engineering documentation on the Qhimm community forums:
-  - 🔗 **[Qhimm Forum Research Thread: FFIX PC Save Format (topic=11494.0)](https://forums.qhimm.com/index.php?topic=11494.0)**
-  - Documented AES-256-CBC encryption parameters, PBKDF2 salt derivation, block structures, and container offsets.
+- **[gjoerulv](https://github.com/gjoerulv)** — Author of the original open-source **[Memoria_FF9SaveEditor](https://github.com/gjoerulv/Memoria_FF9SaveEditor)** and the foundational PC/Steam Final Fantasy IX Save Format reverse-engineering documentation:
+  - **Source Repository**: **[gjoerulv/Memoria_FF9SaveEditor](https://github.com/gjoerulv/Memoria_FF9SaveEditor)** — Original open-source C# Final Fantasy IX save editor providing the foundational reference for AES-256-CBC + PBKDF2-HMAC-SHA1 encryption, container offsets, checksums, PSX/PC slot structures, and save mapping.
+  - **Qhimm Documentation**: **[FFIX PC Save Format Research Thread (topic=11494.0)](https://forums.qhimm.com/index.php?topic=11494.0)** ([Qhimm Profile](https://forums.qhimm.com/index.php?action=profile;u=3668)).
 - **Memoria Development Team** — Creators of the [Memoria Final Fantasy IX Engine Mod](https://github.com/Albeoris/Memoria) (Albeoris, Tirlititi, and contributors) for their C# modding runtime, `SimpleJSON` save schema, and community tools.
 - **Square Enix** — Original creators of FINAL FANTASY IX.
 

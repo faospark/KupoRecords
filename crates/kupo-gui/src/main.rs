@@ -475,6 +475,7 @@ struct KupoApp {
     custom_font_name: Option<String>,
     discovered_user_fonts: Vec<(String, PathBuf)>,
     discovered_system_fonts: Vec<(String, PathBuf)>,
+    font_search: String,
     theme_dirty: bool,
     font_dirty: bool,
     autosave_preview: Option<kupo_core::vanilla::SlotPreview>,
@@ -648,6 +649,7 @@ impl KupoApp {
             custom_font_name: cfg.custom_font_name,
             discovered_user_fonts,
             discovered_system_fonts,
+            font_search: String::new(),
             theme_dirty: true,
             font_dirty: true,
             autosave_preview: None,
@@ -1255,7 +1257,7 @@ impl KupoApp {
                 rep.active_party_names.join(", ")
             )
         } else if rep.active_party_count == 0 {
-            "⚠️ Empty Party (0 active members)".to_string()
+            "▲ Empty Party (0 active members)".to_string()
         } else {
             "✔ Save Data Verified & Complete".to_string()
         };
@@ -2236,7 +2238,7 @@ impl eframe::App for KupoApp {
                                         .inner_margin(Margin::symmetric(8.0, 3.0))
                                         .show(ui, |ui| {
                                             ui.label(
-                                                RichText::new("⚠️ EMPTY PARTY")
+                                                RichText::new("▲ EMPTY PARTY")
                                                     .size(11.0)
                                                     .color(Color32::from_rgb(220, 60, 60))
                                                     .strong(),
@@ -2511,19 +2513,17 @@ impl eframe::App for KupoApp {
                                                         );
                                                     }
                                                 });
-                                                ui.horizontal(|ui| {
+                                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                     ui.label(
-                                                        RichText::new(format!("💰 {} gil", prev.gil))
+                                                        RichText::new(format_duration_hms(prev.play_duration as u64))
+                                                            .size(11.0)
+                                                            .color(TEXT_SECONDARY),
+                                                    );
+                                                    ui.label(RichText::new("•").size(10.0).color(TEXT_SECONDARY));
+                                                    ui.label(
+                                                        RichText::new(format!("{} Gil", prev.gil))
                                                             .size(11.0)
                                                             .color(ACCENT_GOLD),
-                                                    );
-                                                    ui.label(
-                                                        RichText::new(format!(
-                                                            "⏱ {}",
-                                                            format_duration_hms(prev.play_duration as u64)
-                                                        ))
-                                                        .size(11.0)
-                                                        .color(TEXT_SECONDARY),
                                                     );
                                                 });
                                             }
@@ -2640,27 +2640,25 @@ impl eframe::App for KupoApp {
                                                             }
                                                         }
                                                         ui.with_layout(
-                                                            Layout::right_to_left(Align::Center),
+                                                            Layout::top_down(Align::RIGHT),
                                                             |ui| {
-                                                                ui.vertical(|ui| {
-                                                                    ui.label(
-                                                                        RichText::new(format!(
-                                                                            "{} Gil",
-                                                                            prev.gil
-                                                                        ))
-                                                                        .size(11.0)
-                                                                        .color(ACCENT_GOLD),
-                                                                    );
-                                                                    ui.label(
-                                                                        RichText::new(
-                                                                            format_duration_hms(
-                                                                                prev.play_duration,
-                                                                            ),
-                                                                        )
-                                                                        .size(10.5)
-                                                                        .color(TEXT_SECONDARY),
-                                                                    );
-                                                                });
+                                                                ui.label(
+                                                                    RichText::new(format!(
+                                                                        "{} Gil",
+                                                                        prev.gil
+                                                                    ))
+                                                                    .size(11.0)
+                                                                    .color(ACCENT_GOLD),
+                                                                );
+                                                                ui.label(
+                                                                    RichText::new(
+                                                                        format_duration_hms(
+                                                                            prev.play_duration,
+                                                                        ),
+                                                                    )
+                                                                    .size(10.5)
+                                                                    .color(TEXT_SECONDARY),
+                                                                );
                                                             },
                                                         );
                                                     });
@@ -2786,27 +2784,25 @@ impl eframe::App for KupoApp {
                                                             }
                                                         }
                                                         ui.with_layout(
-                                                            Layout::right_to_left(Align::Center),
+                                                            Layout::top_down(Align::RIGHT),
                                                             |ui| {
-                                                                ui.vertical(|ui| {
-                                                                    ui.label(
-                                                                        RichText::new(format!(
-                                                                            "{} Gil",
-                                                                            prev.gil
-                                                                        ))
-                                                                        .size(11.0)
-                                                                        .color(ACCENT_GOLD),
-                                                                    );
-                                                                    ui.label(
-                                                                        RichText::new(
-                                                                            format_duration_hms(
-                                                                                prev.play_duration,
-                                                                            ),
-                                                                        )
-                                                                        .size(10.5)
-                                                                        .color(TEXT_SECONDARY),
-                                                                    );
-                                                                });
+                                                                ui.label(
+                                                                    RichText::new(format!(
+                                                                        "{} Gil",
+                                                                        prev.gil
+                                                                    ))
+                                                                    .size(11.0)
+                                                                    .color(ACCENT_GOLD),
+                                                                );
+                                                                ui.label(
+                                                                    RichText::new(
+                                                                        format_duration_hms(
+                                                                            prev.play_duration,
+                                                                        ),
+                                                                    )
+                                                                    .size(10.5)
+                                                                    .color(TEXT_SECONDARY),
+                                                                );
                                                             },
                                                         );
                                                     });
@@ -3106,7 +3102,7 @@ impl eframe::App for KupoApp {
 
                                     // 3. Informative action pill badge
                                     let (action_label, pill_bg, pill_fg) = if member.is_none() {
-                                        (format!("📥 Deploy to P{}", p_idx + 1), p.accent_cyan, Color32::BLACK)
+                                        (format!("→ Deploy to P{}", p_idx + 1), p.accent_cyan, Color32::BLACK)
                                     } else if let Some(DraggedPartyItem::ActiveSlot(_)) = self.dragging_party_item {
                                         (format!("⇄ Swap with P{}", p_idx + 1), p.accent_gold, Color32::BLACK)
                                     } else {
@@ -3296,7 +3292,7 @@ impl eframe::App for KupoApp {
                                 ui.painter().text(
                                     banner_rect.center(),
                                     egui::Align2::CENTER_CENTER,
-                                    format!("📥 Drop anywhere here to Bench P{}", src_slot + 1),
+                                    format!("→ Drop anywhere here to Bench P{}", src_slot + 1),
                                     FontId::proportional(11.5),
                                     Color32::BLACK,
                                 );
@@ -3756,7 +3752,7 @@ impl KupoApp {
 
                         // 1. Header Banner with Save Type Badge
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("⚠️").size(24.0));
+                            ui.label(RichText::new("▲").size(22.0).color(p.accent_orange));
                             ui.vertical(|ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(
@@ -3863,7 +3859,7 @@ impl KupoApp {
 
                                 ui.add_space(4.0);
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new("🛡️ Safety:").size(10.5).color(p.accent_green).strong());
+                                    ui.label(RichText::new("• Safety:").size(10.5).color(p.accent_green).strong());
                                     ui.label(RichText::new("An automatic timestamped backup is saved to KupoBackups/ before writing.").size(10.5).color(p.text_secondary));
                                 });
                             });
@@ -3876,13 +3872,13 @@ impl KupoApp {
                             if report.active_party_count > 0 {
                                 ui.label(RichText::new(format!("Party: {}", report.active_party_names.join(", "))).size(11.0).color(p.text_primary));
                             } else {
-                                ui.label(RichText::new("⚠️ Empty Party (0 Members)").size(11.0).color(Color32::from_rgb(220, 60, 60)).strong());
+                                ui.label(RichText::new("▲ Empty Party (0 Members)").size(11.0).color(Color32::from_rgb(220, 60, 60)).strong());
                             }
                             ui.label(RichText::new("•").size(11.0).color(p.text_secondary));
 
                             // Health badge
                             if report.all_dead {
-                                ui.label(RichText::new("❌ All KO").size(11.0).color(Color32::from_rgb(220, 60, 60)).strong());
+                                ui.label(RichText::new("× All KO").size(11.0).color(Color32::from_rgb(220, 60, 60)).strong());
                             } else {
                                 ui.label(RichText::new("✔ Alive & Ready").size(11.0).color(p.accent_green));
                             }
@@ -4528,7 +4524,7 @@ impl KupoApp {
                             );
 
                             ui.separator();
-                            if ui.button(RichText::new("⭐ Master All Active").strong()).clicked() {
+                            if ui.button(RichText::new("★ Master All Active").strong()).clicked() {
                                 for (idx, def) in &active_items {
                                     ch.set_ability_ap(*idx, &def.raw_code, def.raw_id, def.max_ap as i32);
                                 }
@@ -4801,7 +4797,7 @@ impl KupoApp {
                         };
                         ui.label(
                             RichText::new(format!(
-                                "💎 Magic Stones: {} / {}  (Remaining: {})",
+                                "◊ Magic Stones: {} / {}  (Remaining: {})",
                                 total_gems_used, ch.max_capa, ch.cur_capa
                             ))
                             .color(stones_col)
@@ -4842,7 +4838,7 @@ impl KupoApp {
                         }
 
                         ui.separator();
-                        if ui.button(RichText::new("⭐ Master All SAs").strong()).clicked() {
+                        if ui.button(RichText::new("★ Master All SAs").strong()).clicked() {
                             for (slot_opt, sa_id, raw_id, _, max_ap, _, _) in &sa_items {
                                 if let Some(csv_idx) = slot_opt {
                                     ch.set_ability_ap(*csv_idx, &format!("SA:{}", sa_id), *raw_id, *max_ap as i32);
@@ -4961,7 +4957,7 @@ impl KupoApp {
                                         }
                                     });
                                     if !can_equip {
-                                        ui.label(RichText::new("🔒").size(10.0)).on_hover_text("Ability must reach required AP to learn before equipping.");
+                                        ui.label(RichText::new("×").size(11.0).color(TEXT_SECONDARY)).on_hover_text("Ability must reach required AP to learn before equipping.");
                                     }
                                 });
                                 row.col(|ui| {
@@ -4973,7 +4969,7 @@ impl KupoApp {
                                 });
                                 row.col(|ui| {
                                     ui.label(
-                                        RichText::new(format!("💎 {}", gems))
+                                        RichText::new(format!("◊ {}", gems))
                                             .color(ACCENT_CYAN)
                                             .strong(),
                                     )
@@ -7367,13 +7363,13 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
                         ui.horizontal_wrapped(|ui| {
                             if let Some(ref root) = self.mod_env.game_root {
                                 let mod_dir = root.join(&pkg.folder_id);
-                                if ui.button("📁 Open Mod Folder").clicked() && mod_dir.exists() {
+                                if ui.button("Open Mod Folder").clicked() && mod_dir.exists() {
                                     let _ = std::process::Command::new("explorer")
                                         .arg(&mod_dir)
                                         .spawn();
                                 }
                             }
-                            if !pkg.website.is_empty() && ui.button("🌐 Webpage").clicked() {
+                            if !pkg.website.is_empty() && ui.button("Webpage").clicked() {
                                 let _ = std::process::Command::new("cmd")
                                     .args(["/C", "start", "", &pkg.website])
                                     .spawn();
@@ -7839,7 +7835,7 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
                 ui.add_space(8.0);
 
                 // Section 1: Themes
-                section_header(ui, "🎨 Color Theme & Visual Aesthetics");
+                section_header(ui, "COLOR THEME & VISUAL AESTHETICS");
                 ui.label(
                     RichText::new(
                         "Select from 6 bespoke high-contrast dark themes inspired by Final Fantasy IX and modern IDEs:",
@@ -7958,7 +7954,7 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
             ui.add_space(8.0);
 
             // Section 2: Typography & Font Family
-            section_header(ui, "🔤 Typography & App Font");
+            section_header(ui, "TYPOGRAPHY & APP FONT");
             ui.label(
                 RichText::new(
                     "Select any natively installed Windows font, user gaming font (e.g. Final Fantasy IX fonts), or browse for any custom font file (.ttf / .otf):",
@@ -7975,7 +7971,7 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.vertical(|ui| {
-                        // Row 1: Font selector combobox, Browse button, Reset button
+                        // Row 1: Searchable Font selector dropdown, Browse button, Reset button
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new("Font Family:").color(p.accent_gold).strong());
 
@@ -7986,79 +7982,166 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
                             };
 
                             let mut changed = false;
-                            egui::ComboBox::from_id_salt("app_font_select")
-                                .width(280.0)
-                                .selected_text(&current_display)
-                                .show_ui(ui, |ui| {
-                                    // 1. Built-in & Standard Presets
-                                    ui.label(RichText::new("--- Built-in Presets ---").color(p.accent_cyan).size(11.0));
-                                    if ui.selectable_label(self.custom_font_path.is_none() && self.current_font == AppFontFamily::Default, "Default (Built-in egui)").clicked() {
-                                        self.custom_font_path = None;
-                                        self.custom_font_name = None;
-                                        self.current_font = AppFontFamily::Default;
-                                        changed = true;
-                                    }
-                                    if ui.selectable_label(self.custom_font_path.is_none() && self.current_font == AppFontFamily::SegoeUi, "Segoe UI (Windows Modern UI)").clicked() {
-                                        self.custom_font_path = None;
-                                        self.custom_font_name = None;
-                                        self.current_font = AppFontFamily::SegoeUi;
-                                        changed = true;
-                                    }
-                                    if ui.selectable_label(self.custom_font_path.is_none() && self.current_font == AppFontFamily::Calibri, "Calibri (Clean Sans)").clicked() {
-                                        self.custom_font_path = None;
-                                        self.custom_font_name = None;
-                                        self.current_font = AppFontFamily::Calibri;
-                                        changed = true;
-                                    }
-                                    if ui.selectable_label(self.custom_font_path.is_none() && self.current_font == AppFontFamily::Tahoma, "Tahoma (Compact UI)").clicked() {
-                                        self.custom_font_path = None;
-                                        self.custom_font_name = None;
-                                        self.current_font = AppFontFamily::Tahoma;
-                                        changed = true;
-                                    }
-                                    if ui.selectable_label(self.custom_font_path.is_none() && self.current_font == AppFontFamily::Arial, "Arial (Universal Standard)").clicked() {
-                                        self.custom_font_path = None;
-                                        self.custom_font_name = None;
-                                        self.current_font = AppFontFamily::Arial;
-                                        changed = true;
-                                    }
-                                    if ui.selectable_label(self.custom_font_path.is_none() && self.current_font == AppFontFamily::Consolas, "Consolas (Monospace Code)").clicked() {
-                                        self.custom_font_path = None;
-                                        self.custom_font_name = None;
-                                        self.current_font = AppFontFamily::Consolas;
-                                        changed = true;
+                            let font_popup_id = ui.make_persistent_id("app_font_select_popup");
+                            let font_btn_resp = ui.add_sized(
+                                [280.0, 22.0],
+                                egui::Button::new(
+                                    RichText::new(format!("{}  v", current_display))
+                                        .size(12.0)
+                                        .color(p.text_primary),
+                                ),
+                            );
+
+                            let mut font_just_opened = false;
+                            if font_btn_resp.clicked() {
+                                ui.memory_mut(|mem| mem.toggle_popup(font_popup_id));
+                                font_just_opened = ui.memory(|mem| mem.is_popup_open(font_popup_id));
+                            }
+
+                            egui::popup_below_widget(
+                                ui,
+                                font_popup_id,
+                                &font_btn_resp,
+                                egui::PopupCloseBehavior::CloseOnClickOutside,
+                                |ui| {
+                                    ui.set_min_width(320.0);
+                                    ui.set_max_width(360.0);
+
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new("Filter:").size(11.5).color(p.accent_gold));
+                                        let filter_resp = ui.add(
+                                            egui::TextEdit::singleline(&mut self.font_search)
+                                                .hint_text("Type font name...")
+                                                .desired_width(ui.available_width() - 38.0),
+                                        );
+                                        if font_just_opened {
+                                            filter_resp.request_focus();
+                                        }
+                                        if ui.small_button("Clr").clicked() {
+                                            self.font_search.clear();
+                                            filter_resp.request_focus();
+                                        }
+                                    });
+                                    ui.separator();
+
+                                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                        ui.memory_mut(|mem| mem.close_popup());
                                     }
 
-                                    // 2. User Installed Fonts (%LOCALAPPDATA%\Microsoft\Windows\Fonts)
-                                    if !self.discovered_user_fonts.is_empty() {
-                                        ui.separator();
-                                        ui.label(RichText::new("--- ★ User Installed Fonts ---").color(p.accent_gold).size(11.0).strong());
-                                        for (font_name, font_path) in &self.discovered_user_fonts {
-                                            let is_selected = self.custom_font_path.as_ref() == Some(font_path);
-                                            if ui.selectable_label(is_selected, format!("★ {}", font_name)).clicked() {
-                                                self.custom_font_path = Some(font_path.clone());
-                                                self.custom_font_name = Some(font_name.clone());
-                                                self.current_font = AppFontFamily::Custom;
-                                                changed = true;
-                                            }
-                                        }
-                                    }
+                                    let fq = self.font_search.trim().to_ascii_lowercase();
+                                    let presets: [(AppFontFamily, &str); 6] = [
+                                        (AppFontFamily::Default, "Default (Built-in egui)"),
+                                        (AppFontFamily::SegoeUi, "Segoe UI (Windows Modern UI)"),
+                                        (AppFontFamily::Calibri, "Calibri (Clean Sans)"),
+                                        (AppFontFamily::Tahoma, "Tahoma (Compact UI)"),
+                                        (AppFontFamily::Arial, "Arial (Universal Standard)"),
+                                        (AppFontFamily::Consolas, "Consolas (Monospace Code)"),
+                                    ];
 
-                                    // 3. Windows System Fonts (C:\Windows\Fonts)
-                                    if !self.discovered_system_fonts.is_empty() {
-                                        ui.separator();
-                                        ui.label(RichText::new("--- Windows System Fonts ---").color(p.accent_blue).size(11.0));
-                                        for (font_name, font_path) in &self.discovered_system_fonts {
-                                            let is_selected = self.custom_font_path.as_ref() == Some(font_path);
-                                            if ui.selectable_label(is_selected, font_name).clicked() {
-                                                self.custom_font_path = Some(font_path.clone());
-                                                self.custom_font_name = Some(font_name.clone());
-                                                self.current_font = AppFontFamily::Custom;
-                                                changed = true;
+                                    let matched_presets: Vec<(AppFontFamily, &str)> = presets
+                                        .iter()
+                                        .copied()
+                                        .filter(|(_, lbl)| fq.is_empty() || lbl.to_ascii_lowercase().contains(&fq))
+                                        .collect();
+
+                                    let matched_user: Vec<(String, PathBuf)> = self
+                                        .discovered_user_fonts
+                                        .iter()
+                                        .filter(|(n, _)| fq.is_empty() || n.to_ascii_lowercase().contains(&fq))
+                                        .cloned()
+                                        .collect();
+
+                                    let matched_sys: Vec<(String, PathBuf)> = self
+                                        .discovered_system_fonts
+                                        .iter()
+                                        .filter(|(n, _)| fq.is_empty() || n.to_ascii_lowercase().contains(&fq))
+                                        .cloned()
+                                        .collect();
+
+                                    ScrollArea::vertical()
+                                        .id_salt("app_font_select_scroll")
+                                        .max_height(280.0)
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            if matched_presets.is_empty()
+                                                && matched_user.is_empty()
+                                                && matched_sys.is_empty()
+                                            {
+                                                ui.label(
+                                                    RichText::new("No matching fonts found.")
+                                                        .size(11.5)
+                                                        .color(p.text_secondary),
+                                                );
                                             }
-                                        }
-                                    }
-                                });
+
+                                            // 1. Built-in & Standard Presets
+                                            if !matched_presets.is_empty() {
+                                                ui.label(
+                                                    RichText::new("— Built-in Presets —")
+                                                        .color(p.accent_cyan)
+                                                        .size(11.0),
+                                                );
+                                                for (preset, lbl) in matched_presets {
+                                                    let is_sel = self.custom_font_path.is_none()
+                                                        && self.current_font == preset;
+                                                    if ui.selectable_label(is_sel, lbl).clicked() {
+                                                        self.custom_font_path = None;
+                                                        self.custom_font_name = None;
+                                                        self.current_font = preset;
+                                                        changed = true;
+                                                        ui.memory_mut(|mem| mem.close_popup());
+                                                    }
+                                                }
+                                            }
+
+                                            // 2. User Installed Fonts (%LOCALAPPDATA%\Microsoft\Windows\Fonts)
+                                            if !matched_user.is_empty() {
+                                                ui.separator();
+                                                ui.label(
+                                                    RichText::new("— ★ User Installed Fonts —")
+                                                        .color(p.accent_gold)
+                                                        .size(11.0)
+                                                        .strong(),
+                                                );
+                                                for (font_name, font_path) in &matched_user {
+                                                    let is_selected =
+                                                        self.custom_font_path.as_ref() == Some(font_path);
+                                                    if ui
+                                                        .selectable_label(is_selected, format!("★ {}", font_name))
+                                                        .clicked()
+                                                    {
+                                                        self.custom_font_path = Some(font_path.clone());
+                                                        self.custom_font_name = Some(font_name.clone());
+                                                        self.current_font = AppFontFamily::Custom;
+                                                        changed = true;
+                                                        ui.memory_mut(|mem| mem.close_popup());
+                                                    }
+                                                }
+                                            }
+
+                                            // 3. Windows System Fonts (C:\Windows\Fonts)
+                                            if !matched_sys.is_empty() {
+                                                ui.separator();
+                                                ui.label(
+                                                    RichText::new("— Windows System Fonts —")
+                                                        .color(p.accent_blue)
+                                                        .size(11.0),
+                                                );
+                                                for (font_name, font_path) in &matched_sys {
+                                                    let is_selected =
+                                                        self.custom_font_path.as_ref() == Some(font_path);
+                                                    if ui.selectable_label(is_selected, font_name).clicked() {
+                                                        self.custom_font_path = Some(font_path.clone());
+                                                        self.custom_font_name = Some(font_name.clone());
+                                                        self.current_font = AppFontFamily::Custom;
+                                                        changed = true;
+                                                        ui.memory_mut(|mem| mem.close_popup());
+                                                    }
+                                                }
+                                            }
+                                        });
+                                },
+                            );
 
                             if changed {
                                 self.font_dirty = true;
@@ -8138,7 +8221,7 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
             ui.add_space(8.0);
 
             // Section 3: Game Installation & Save Data Paths
-            section_header(ui, "📁 Game Installation & Save Data Locations");
+            section_header(ui, "GAME INSTALLATION & SAVE DATA LOCATIONS");
             ui.label(
                 RichText::new(
                     "Paths are automatically discovered on launch based on standard Steam, GOG, and AppData directories. You can override or re-point them here if needed:",
@@ -8243,7 +8326,7 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
 
                         ui.add_space(8.0);
                         ui.label(
-                            RichText::new("💡 Tip: You can drag and drop any SavedData_ww.dat or backup file directly into the app window at any time.")
+                            RichText::new("• Tip: You can drag and drop any SavedData_ww.dat or backup file directly into the app window at any time.")
                                 .size(11.0)
                                 .color(p.text_secondary),
                         );
@@ -8276,7 +8359,7 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
             ui.add_space(8.0);
 
             // Section 4: Safety & Overwrite Protections
-            section_header(ui, "🛡️ Safety & Overwrite Protections");
+            section_header(ui, "SAFETY & OVERWRITE PROTECTIONS");
             ui.label(
                 RichText::new(
                     "Control confirmation warnings and completeness verification checks before writing changes:",
@@ -8323,7 +8406,7 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
             ui.add_space(8.0);
 
             // Section 5: Research & Development Credits
-            section_header(ui, "🏆 Acknowledgements & Special Credits");
+            section_header(ui, "ACKNOWLEDGEMENTS & SPECIAL CREDITS");
             ui.label(
                 RichText::new(
                     "KupoRecords is built upon community reverse-engineering of Final Fantasy IX save formats and game systems.",
@@ -8342,28 +8425,42 @@ fn render_chocograph_section(ui: &mut egui::Ui, ed: &mut SaveSlotEditor, p: &The
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new("• Final Fantasy IX PC Save Format Research:")
+                                RichText::new("• Final Fantasy IX PC Save Format & Editor Source:")
                                     .color(p.accent_gold)
                                     .strong(),
                             );
                             ui.hyperlink_to(
-                                RichText::new("gjoerulv (Qhimm Profile)")
+                                RichText::new("gjoerulv (Memoria_FF9SaveEditor)")
                                     .color(p.accent_blue)
                                     .strong(),
-                                "https://forums.qhimm.com/index.php?action=profile;u=3668",
+                                "https://github.com/gjoerulv/Memoria_FF9SaveEditor",
                             );
                         });
                         ui.label(
                             RichText::new(
-                                "  Special thanks to gjoerulv for documenting the PC/Steam AES encryption algorithms, block structures, checksums, and save containers on the Qhimm Forums.",
+                                "  Special thanks to gjoerulv for the open-source Memoria_FF9SaveEditor repository and for documenting the PC/Steam AES encryption algorithms, block structures, checksums, and save containers on the Qhimm Forums.",
                             )
                             .color(p.text_secondary),
                         );
-                        ui.hyperlink_to(
-                            RichText::new("  🔗 Qhimm Forum Thread: FFIX PC Save Format (topic=11494.0)")
-                                .color(p.accent_cyan),
-                            "https://forums.qhimm.com/index.php?topic=11494.0",
-                        );
+                        ui.horizontal_wrapped(|ui| {
+                            ui.hyperlink_to(
+                                RichText::new("  → GitHub Source: gjoerulv/Memoria_FF9SaveEditor")
+                                    .color(p.accent_cyan),
+                                "https://github.com/gjoerulv/Memoria_FF9SaveEditor",
+                            );
+                            ui.label(RichText::new("•").color(p.text_secondary));
+                            ui.hyperlink_to(
+                                RichText::new("Qhimm Thread (topic=11494.0)")
+                                    .color(p.accent_cyan),
+                                "https://forums.qhimm.com/index.php?topic=11494.0",
+                            );
+                            ui.label(RichText::new("•").color(p.text_secondary));
+                            ui.hyperlink_to(
+                                RichText::new("gjoerulv Qhimm Profile")
+                                    .color(p.accent_cyan),
+                                "https://forums.qhimm.com/index.php?action=profile;u=3668",
+                            );
+                        });
                         ui.add_space(8.0);
 
                         ui.horizontal(|ui| {
