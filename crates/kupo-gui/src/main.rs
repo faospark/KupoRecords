@@ -1249,17 +1249,13 @@ impl KupoApp {
 
         let comp_summary = if rep.is_100_percent {
             "★ 100% Completionist Save (All Chocographs, ATEs & Rank S maxed)".to_string()
-        } else if rep.party_complete && rep.all_alive {
+        } else if rep.active_party_count > 0 && rep.all_alive {
             format!(
-                "✔ Complete (4/4 Party: {}, Alive & Ready)",
+                "✔ Battle Ready (Party: {})",
                 rep.active_party_names.join(", ")
             )
-        } else if !rep.party_complete {
-            format!(
-                "⚠️ Incomplete Party ({}/4 Members: {})",
-                rep.active_party_count,
-                rep.active_party_names.join(", ")
-            )
+        } else if rep.active_party_count == 0 {
+            "⚠️ Empty Party (0 active members)".to_string()
         } else {
             "✔ Save Data Verified & Complete".to_string()
         };
@@ -2218,35 +2214,32 @@ impl eframe::App for KupoApp {
                                                     .strong(),
                                             );
                                         });
-                                } else if rep.party_complete && rep.all_alive {
+                                } else if rep.is_endgame {
                                     Frame::none()
-                                        .fill(Color32::from_rgba_unmultiplied(38, 140, 68, 45))
-                                        .stroke(Stroke::new(1.0_f32, p.accent_green))
+                                        .fill(Color32::from_rgba_unmultiplied(180, 140, 20, 30))
+                                        .stroke(Stroke::new(1.0_f32, p.accent_gold))
                                         .rounding(2.0)
                                         .inner_margin(Margin::symmetric(8.0, 3.0))
                                         .show(ui, |ui| {
                                             ui.label(
-                                                RichText::new("✔ SAVE COMPLETE (4/4 PARTY)")
+                                                RichText::new("★ ENDGAME READY")
                                                     .size(11.0)
-                                                    .color(p.accent_green)
+                                                    .color(p.accent_gold)
                                                     .strong(),
                                             );
                                         });
-                                } else if !rep.party_complete {
+                                } else if rep.active_party_count == 0 {
                                     Frame::none()
-                                        .fill(Color32::from_rgba_unmultiplied(200, 100, 20, 45))
-                                        .stroke(Stroke::new(1.0_f32, p.accent_orange))
+                                        .fill(Color32::from_rgba_unmultiplied(200, 60, 60, 45))
+                                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(220, 60, 60)))
                                         .rounding(2.0)
                                         .inner_margin(Margin::symmetric(8.0, 3.0))
                                         .show(ui, |ui| {
                                             ui.label(
-                                                RichText::new(format!(
-                                                    "⚠️ INCOMPLETE PARTY ({}/4)",
-                                                    rep.active_party_count
-                                                ))
-                                                .size(11.0)
-                                                .color(p.accent_orange)
-                                                .strong(),
+                                                RichText::new("⚠️ EMPTY PARTY")
+                                                    .size(11.0)
+                                                    .color(Color32::from_rgb(220, 60, 60))
+                                                    .strong(),
                                             );
                                         });
                                 }
@@ -3879,13 +3872,11 @@ impl KupoApp {
 
                         // 3. Compact Completeness Summary
                         ui.horizontal_wrapped(|ui| {
-                            // Party badge
-                            if report.party_complete {
-                                ui.label(RichText::new(format!("✔ Party 4/4 ({})", report.active_party_names.join(", "))).size(11.0).color(p.accent_green));
-                            } else if report.active_party_count > 0 {
-                                ui.label(RichText::new(format!("⚠️ Incomplete Party ({}/4: {})", report.active_party_count, report.active_party_names.join(", "))).size(11.0).color(p.accent_orange).strong());
+                            // Party lineup (FF9 parties legitimately have 1, 2, 3, or 4 members)
+                            if report.active_party_count > 0 {
+                                ui.label(RichText::new(format!("Party: {}", report.active_party_names.join(", "))).size(11.0).color(p.text_primary));
                             } else {
-                                ui.label(RichText::new("❌ Empty Party (0/4)").size(11.0).color(Color32::from_rgb(220, 60, 60)).strong());
+                                ui.label(RichText::new("⚠️ Empty Party (0 Members)").size(11.0).color(Color32::from_rgb(220, 60, 60)).strong());
                             }
                             ui.label(RichText::new("•").size(11.0).color(p.text_secondary));
 
@@ -3893,7 +3884,7 @@ impl KupoApp {
                             if report.all_dead {
                                 ui.label(RichText::new("❌ All KO").size(11.0).color(Color32::from_rgb(220, 60, 60)).strong());
                             } else {
-                                ui.label(RichText::new("✔ Party Alive").size(11.0).color(p.text_secondary));
+                                ui.label(RichText::new("✔ Alive & Ready").size(11.0).color(p.accent_green));
                             }
                             ui.label(RichText::new("•").size(11.0).color(p.text_secondary));
 

@@ -1689,9 +1689,11 @@ impl SaveSlotEditor {
             }
         }
 
-        let party_complete = active_count == 4;
+        let has_active_party = active_count > 0;
         let all_alive = active_count > 0 && alive_count == active_count;
         let all_dead = active_count > 0 && alive_count == 0;
+        // In FF9, parties can legitimately have 1, 2, 3, or 4 members depending on story segment or challenge run.
+        let party_complete = has_active_party && !all_dead;
         let is_endgame = self.scenario_counter >= 11600;
         let chocographs_found = self.chocographs_found_count();
         let chocographs_opened = self.chocographs_opened_count();
