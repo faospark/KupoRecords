@@ -457,11 +457,18 @@ enum InvCategoryFilter {
     Accessories,
 }
 
+struct SavePageContainer {
+    save_path: PathBuf,
+    container: VanillaSaveContainer,
+}
+
 struct KupoApp {
     save_path: Option<PathBuf>,
     game_root: Option<PathBuf>,
     memoria_repo: Option<PathBuf>,
     container: Option<VanillaSaveContainer>,
+    extra_pages: std::collections::BTreeMap<usize, SavePageContainer>,
+    extra_page_names: std::collections::BTreeMap<usize, String>,
     mod_env: ModEnvironment,
     portrait_textures: HashMap<String, TextureHandle>,
     portraits_loaded: bool,
@@ -480,7 +487,7 @@ struct KupoApp {
     font_dirty: bool,
     autosave_preview: Option<kupo_core::vanilla::SlotPreview>,
 
-    active_memory_card: usize, // 0..10 (Slot 1..10)
+    active_memory_card: usize, // Global 0-based slot index (0..9 = Slot 1..10, 10.. = Slot 11+)
     save_type_filter: SaveTypeFilter,
     show_empty_files: bool,
     selected_slot_key: Option<(bool, usize, usize)>, // (is_autosave, slot_id, save_id)
@@ -636,6 +643,8 @@ impl KupoApp {
             game_root,
             memoria_repo,
             container: None,
+            extra_pages: std::collections::BTreeMap::new(),
+            extra_page_names: std::collections::BTreeMap::new(),
             mod_env,
             portrait_textures: HashMap::new(),
             portraits_loaded: false,
@@ -904,8 +913,121 @@ impl KupoApp {
         None
     }
 
+    fn parse_extra_save_dir_index(dir_name: &str) -> Option<usize> {
+        let lower = dir_name.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("extrasave_") {
+            if let Ok(page) = rest.parse::<usize>() {
+                if page >= 1 {
+                    return Some(page);
+                }
+            }
+        }
+        None
+    }
+
+    fn load_extra_save_pages(&mut self, base_dir: &std::path::Path, primary_file_name: &str) {
+        self.extra_pages.clear();
+        self.extra_page_names.clear();
+
+        if let Ok(entries) = std::fs::read_dir(base_dir) {
+            for entry in entries.filter_map(|e| e.ok()) {
+                let dir_path = entry.path();
+                if !dir_path.is_dir() {
+                    continue;
+                }
+                let dir_name = entry.file_name().to_string_lossy().to_string();
+                let Some(page_idx) = Self::parse_extra_save_dir_index(&dir_name) else {
+                    continue;
+                };
+
+                let mut candidate = dir_path.join(primary_file_name);
+                if !candidate.exists() {
+                    if let Ok(sub_entries) = std::fs::read_dir(&dir_path) {
+                        for se in sub_entries.filter_map(|e| e.ok()) {
+                            let sp = se.path();
+                            let sn = se.file_name().to_string_lossy().to_ascii_lowercase();
+                            if sp.is_file()
+                                && sn.starts_with("saveddata_")
+                                && sn.ends_with(".dat")
+                                && !sn.contains("_memoria_")
+                                && sp.metadata()
+                                    .map(|m| m.len() == kupo_core::vanilla::EXPECTED_FILE_SIZE as u64)
+                                    .unwrap_or(false)
+                            {
+                                candidate = sp;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if candidate.exists() {
+                    if let Ok(container) = VanillaSaveContainer::load_from_file(&candidate) {
+                        self.extra_pages.insert(
+                            page_idx,
+                            SavePageContainer {
+                                save_path: candidate,
+                                container,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+
+        let ini_path = base_dir.join("ExtraSave.ini");
+        if let Ok(text) = std::fs::read_to_string(&ini_path) {
+            for line in text.lines() {
+                if let Some((k, v)) = line.trim().split_once('=') {
+                    if let Ok(page_id) = k.trim().parse::<usize>() {
+                        let name = v.trim();
+                        if !name.is_empty() {
+                            self.extra_page_names.insert(page_id, name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn page_and_save_for_slot(
+        &self,
+        global_slot: usize,
+    ) -> Option<(&VanillaSaveContainer, &std::path::Path, usize)> {
+        let page = global_slot / SLOT_COUNT;
+        let local_slot = global_slot % SLOT_COUNT;
+        if page == 0 {
+            Some((self.container.as_ref()?, self.save_path.as_deref()?, local_slot))
+        } else {
+            self.extra_pages
+                .get(&page)
+                .map(|p| (&p.container, p.save_path.as_path(), local_slot))
+        }
+    }
+
+    fn available_slot_indices(&self) -> Vec<usize> {
+        let mut out = Vec::with_capacity((1 + self.extra_pages.len()) * SLOT_COUNT);
+        out.extend(0..SLOT_COUNT);
+        for &page_idx in self.extra_pages.keys() {
+            let base = page_idx * SLOT_COUNT;
+            out.extend(base..base + SLOT_COUNT);
+        }
+        out
+    }
+
+    fn page_display_label(&self, page_idx: usize) -> String {
+        let slot_start = page_idx * SLOT_COUNT + 1;
+        let slot_end = slot_start + SLOT_COUNT - 1;
+        if let Some(custom) = self.extra_page_names.get(&page_idx) {
+            format!("Page {} — {} (Slots {}–{})", page_idx + 1, custom, slot_start, slot_end)
+        } else {
+            format!("Page {} (Slots {}–{})", page_idx + 1, slot_start, slot_end)
+        }
+    }
+
     fn load_save_container(&mut self, mut path: PathBuf) {
         let mut target_slot = None;
+        let mut opened_extra_page: Option<usize> = None;
 
         // If path is a Memoria individual slot file, e.g. `SavedData_ww_Memoria_9_6.dat`:
         if let Some(fname) = path.file_name().and_then(|f| f.to_str()) {
@@ -913,7 +1035,14 @@ impl KupoApp {
                 target_slot = Self::parse_slot_and_save_from_filename(fname);
                 // Check if the container file exists in the same directory!
                 if let Some(parent) = path.parent() {
-                    let container_path = parent.join("SavedData_ww.dat");
+                    let prefix_name = fname
+                        .to_ascii_lowercase()
+                        .find("_memoria_")
+                        .map(|idx| format!("{}.dat", &fname[..idx]));
+                    let container_path = prefix_name
+                        .map(|n| parent.join(n))
+                        .filter(|p| p.exists())
+                        .unwrap_or_else(|| parent.join("SavedData_ww.dat"));
                     if container_path.exists()
                         && container_path
                             .metadata()
@@ -921,6 +1050,34 @@ impl KupoApp {
                             .unwrap_or(false)
                     {
                         path = container_path;
+                    }
+                }
+            }
+        }
+
+        // If path is inside an ExtraSave_<N> folder, promote target_slot and resolve base Page 0 container
+        let container_file_name = path
+            .file_name()
+            .and_then(|f| f.to_str())
+            .unwrap_or("SavedData_ww.dat")
+            .to_string();
+        if let Some(parent) = path.parent() {
+            if let Some(parent_name) = parent.file_name().and_then(|f| f.to_str()) {
+                if let Some(page_num) = Self::parse_extra_save_dir_index(parent_name) {
+                    if let Some(base_dir) = parent.parent() {
+                        let base_candidate = base_dir.join(&container_file_name);
+                        if base_candidate.exists()
+                            && base_candidate
+                                .metadata()
+                                .map(|m| m.len() == kupo_core::vanilla::EXPECTED_FILE_SIZE as u64)
+                                .unwrap_or(false)
+                        {
+                            opened_extra_page = Some(page_num);
+                            if let Some((false, local_s, f)) = target_slot {
+                                target_slot = Some((false, page_num * SLOT_COUNT + local_s, f));
+                            }
+                            path = base_candidate;
+                        }
                     }
                 }
             }
@@ -952,12 +1109,50 @@ impl KupoApp {
                 self.save_config();
                 self.autosave_preview = Self::synthesize_autosave_preview(&container, &path);
                 self.container = Some(container);
-                self.status_message = format!("Loaded {}", path.display());
+
+                let base_file_name = path
+                    .file_name()
+                    .and_then(|f| f.to_str())
+                    .unwrap_or("SavedData_ww.dat")
+                    .to_string();
+                if let Some(base_dir) = path.parent() {
+                    self.load_extra_save_pages(base_dir, &base_file_name);
+                } else {
+                    self.extra_pages.clear();
+                    self.extra_page_names.clear();
+                }
+
+                self.status_message = if self.extra_pages.is_empty() {
+                    format!("Loaded {}", path.display())
+                } else {
+                    format!(
+                        "Loaded {} (+{} extended Memoria page(s), {} total slots)",
+                        path.display(),
+                        self.extra_pages.len(),
+                        (1 + self.extra_pages.len()) * SLOT_COUNT
+                    )
+                };
                 self.status_is_error = false;
 
                 if let Some((is_auto, s, f)) = target_slot {
-                    self.active_memory_card = s;
+                    if !is_auto {
+                        self.active_memory_card = s;
+                    }
                     self.select_slot(is_auto, s, f);
+                } else if let Some(page_num) = opened_extra_page {
+                    if let Some(extra) = self.extra_pages.get(&page_num) {
+                        let ls = extra.container.metadata.latest_slot;
+                        let lf = extra.container.metadata.latest_save;
+                        let (local_s, local_f) =
+                            if (0..SLOT_COUNT as i32).contains(&ls) && (0..SAVE_COUNT_PER_SLOT as i32).contains(&lf) {
+                                (ls as usize, lf as usize)
+                            } else {
+                                (0, 0)
+                            };
+                        let global_s = page_num * SLOT_COUNT + local_s;
+                        self.active_memory_card = global_s;
+                        self.select_slot(false, global_s, local_f);
+                    }
                 } else if (0..10).contains(&latest_slot) && (0..15).contains(&latest_save) {
                     self.active_memory_card = latest_slot as usize;
                     self.select_slot(false, latest_slot as usize, latest_save as usize);
@@ -1065,8 +1260,17 @@ impl KupoApp {
     }
 
     fn select_slot(&mut self, is_autosave: bool, slot_id: usize, save_id: usize) {
-        let (Some(ref container), Some(ref save_path)) = (&self.container, &self.save_path) else {
-            return;
+        let local_slot = if is_autosave { 0 } else { slot_id % SLOT_COUNT };
+        let (container, save_path) = if is_autosave {
+            let (Some(ref c), Some(ref sp)) = (&self.container, &self.save_path) else {
+                return;
+            };
+            (c, sp.as_path())
+        } else {
+            let Some((c, sp, _)) = self.page_and_save_for_slot(slot_id) else {
+                return;
+            };
+            (c, sp)
         };
         let preview = if is_autosave {
             if let Some(ref prev) = self.autosave_preview {
@@ -1075,16 +1279,20 @@ impl KupoApp {
                 Self::synthesize_autosave_preview(container, save_path).unwrap_or_default()
             }
         } else {
-            match container.get_preview(slot_id, save_id) {
+            match container.get_preview(local_slot, save_id) {
                 Some(p) => p.clone(),
                 None => return,
             }
         };
 
-        match container.load_save_block(is_autosave, slot_id, save_id) {
+        match container.load_save_block(is_autosave, local_slot, save_id) {
             Ok(Some(vanilla_block)) => {
-                let mem_path =
-                    SaveSlotEditor::memoria_save_path_for(save_path, is_autosave, slot_id, save_id);
+                let mem_path = SaveSlotEditor::memoria_save_path_for(
+                    save_path,
+                    is_autosave,
+                    local_slot,
+                    save_id,
+                );
                 let mem_node = if mem_path.exists() {
                     SimpleJsonNode::load_from_file(&mem_path).ok()
                 } else {
@@ -1115,14 +1323,27 @@ impl KupoApp {
                 self.editor = Some(editor);
             }
             Ok(None) => {
-                let mem_path =
-                    SaveSlotEditor::memoria_save_path_for(save_path, is_autosave, slot_id, save_id);
+                let mem_path = SaveSlotEditor::memoria_save_path_for(
+                    save_path,
+                    is_autosave,
+                    local_slot,
+                    save_id,
+                );
                 if is_autosave && mem_path.exists() {
                     if let Ok(mem_node) = SimpleJsonNode::load_from_file(&mem_path) {
                         // Find any occupied vanilla block to clone
                         let fallback_vanilla = (0..10)
                             .find_map(|s| {
                                 (0..15).find_map(|f| container.load_save_block(false, s, f).ok().flatten())
+                            })
+                            .or_else(|| {
+                                self.extra_pages.values().find_map(|pg| {
+                                    (0..10).find_map(|s| {
+                                        (0..15).find_map(|f| {
+                                            pg.container.load_save_block(false, s, f).ok().flatten()
+                                        })
+                                    })
+                                })
                             });
                         if let Some(vanilla_block) = fallback_vanilla {
                             let editor = SaveSlotEditor::from_parts(
@@ -1160,9 +1381,7 @@ impl KupoApp {
     }
 
     fn save_current_slot(&mut self) {
-        let (Some(ref mut container), Some(ref save_path), Some(ref mut editor)) =
-            (&mut self.container, &self.save_path, &mut self.editor)
-        else {
+        let Some(ref mut editor) = self.editor else {
             return;
         };
 
@@ -1172,12 +1391,33 @@ impl KupoApp {
             return;
         }
 
+        let is_autosave = editor.is_autosave;
+        let global_slot = editor.slot_id;
+        let save_id = editor.save_id;
+        let page_idx = if is_autosave { 0 } else { global_slot / SLOT_COUNT };
+        let local_slot = if is_autosave { 0 } else { global_slot % SLOT_COUNT };
+
+        let (container, save_path_buf) = if page_idx == 0 {
+            let (Some(ref mut c), Some(ref sp)) = (&mut self.container, &self.save_path) else {
+                return;
+            };
+            (c, sp.clone())
+        } else {
+            let Some(pg) = self.extra_pages.get_mut(&page_idx) else {
+                self.status_message = format!("Target extended save page {} is not loaded.", page_idx + 1);
+                self.status_is_error = true;
+                return;
+            };
+            (&mut pg.container, pg.save_path.clone())
+        };
+        let save_path = save_path_buf.as_path();
+
         let snap_res = create_versioned_save_snapshot(
             save_path,
             editor.memoria_path.as_deref(),
-            editor.is_autosave,
-            editor.slot_id,
-            editor.save_id,
+            is_autosave,
+            global_slot,
+            save_id,
             &editor.preview.location,
             editor.gil,
         );
@@ -1194,9 +1434,9 @@ impl KupoApp {
         };
 
         if let Err(e) = container.write_save_block(
-            editor.is_autosave,
-            editor.slot_id,
-            editor.save_id,
+            is_autosave,
+            local_slot,
+            save_id,
             Some(&editor.vanilla),
             Some(&editor.preview),
         ) {
@@ -1762,43 +2002,53 @@ impl eframe::App for KupoApp {
                     self.active_tab = ALL_TABS[if cur_tab_idx == 0 { ALL_TABS.len() - 1 } else { cur_tab_idx - 1 }];
                 }
 
-                // PageUp / PageDown cycles through Memory Card Slots (1..10)
-                if page_up {
-                    self.active_memory_card = if self.active_memory_card == 0 { SLOT_COUNT - 1 } else { self.active_memory_card - 1 };
-                } else if page_down {
-                    self.active_memory_card = (self.active_memory_card + 1) % SLOT_COUNT;
+                // PageUp / PageDown cycles through all loaded Memory Card Slots (including extended pages)
+                if page_up || page_down {
+                    let all_slots = self.available_slot_indices();
+                    if !all_slots.is_empty() {
+                        let cur_pos = all_slots
+                            .iter()
+                            .position(|&s| s == self.active_memory_card)
+                            .unwrap_or(0);
+                        let next_pos = if page_up {
+                            if cur_pos == 0 { all_slots.len() - 1 } else { cur_pos - 1 }
+                        } else {
+                            (cur_pos + 1) % all_slots.len()
+                        };
+                        self.active_memory_card = all_slots[next_pos];
+                    }
                 }
 
                 // Alt+Up / Alt+Down (or plain Up/Down when no character/mod editor is loaded) cycles save files in left sidebar
                 if alt_up || alt_down || (self.editor.is_none() && (plain_up || plain_down)) {
-                    if let Some(ref container) = self.container {
-                        let slot = self.active_memory_card.min(SLOT_COUNT - 1);
-                        let mut valid_files = Vec::new();
-                        if self.autosave_preview.as_ref().map(|p| p.has_data).unwrap_or(false) {
-                            valid_files.push((true, 0, 0));
-                        }
+                    let slot = self.active_memory_card;
+                    let mut valid_files = Vec::new();
+                    if self.autosave_preview.as_ref().map(|p| p.has_data).unwrap_or(false) {
+                        valid_files.push((true, 0, 0));
+                    }
+                    if let Some((container, _, local_slot)) = self.page_and_save_for_slot(slot) {
                         for save in 0..SAVE_COUNT_PER_SLOT {
-                            if let Some(p) = container.get_preview(slot, save) {
+                            if let Some(p) = container.get_preview(local_slot, save) {
                                 if p.is_valid_block && p.has_data {
                                     valid_files.push((false, slot, save));
                                 }
                             }
                         }
-                        if !valid_files.is_empty() {
-                            let cur_pos = self.selected_slot_key.and_then(|k| valid_files.iter().position(|&vk| vk == k));
-                            let next_idx = match cur_pos {
-                                Some(pos) => {
-                                    if alt_up || plain_up {
-                                        if pos == 0 { valid_files.len() - 1 } else { pos - 1 }
-                                    } else {
-                                        (pos + 1) % valid_files.len()
-                                    }
+                    }
+                    if !valid_files.is_empty() {
+                        let cur_pos = self.selected_slot_key.and_then(|k| valid_files.iter().position(|&vk| vk == k));
+                        let next_idx = match cur_pos {
+                            Some(pos) => {
+                                if alt_up || plain_up {
+                                    if pos == 0 { valid_files.len() - 1 } else { pos - 1 }
+                                } else {
+                                    (pos + 1) % valid_files.len()
                                 }
-                                None => 0,
-                            };
-                            let (auto, s, f) = valid_files[next_idx];
-                            self.select_slot(auto, s, f);
-                        }
+                            }
+                            None => 0,
+                        };
+                        let (auto, s, f) = valid_files[next_idx];
+                        self.select_slot(auto, s, f);
                     }
                 }
             }
@@ -1974,7 +2224,11 @@ impl eframe::App for KupoApp {
                         }
                     }
 
-                    if let Some(sp) = self.save_path.clone() {
+                    let active_page_save_path = self
+                        .page_and_save_for_slot(self.active_memory_card)
+                        .map(|(_, p, _)| p.to_path_buf())
+                        .or_else(|| self.save_path.clone());
+                    if let Some(sp) = active_page_save_path {
                         let mut restore_target: Option<PathBuf> = None;
                         let mut manual_snap = false;
                         ui.menu_button("Backups v", |ui| {
@@ -2038,8 +2292,15 @@ impl eframe::App for KupoApp {
 
                         if manual_snap {
                             if let Some(ref ed) = self.editor {
+                                let snap_sp = if ed.is_autosave {
+                                    self.save_path.clone().unwrap_or_else(|| sp.clone())
+                                } else {
+                                    self.page_and_save_for_slot(ed.slot_id)
+                                        .map(|(_, p, _)| p.to_path_buf())
+                                        .unwrap_or_else(|| sp.clone())
+                                };
                                 if let Ok(p) = create_versioned_save_snapshot(
-                                    &sp,
+                                    &snap_sp,
                                     ed.memoria_path.as_deref(),
                                     ed.is_autosave,
                                     ed.slot_id,
@@ -2298,8 +2559,17 @@ impl eframe::App for KupoApp {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    let has_extra_pages = !self.extra_pages.is_empty();
+                    let header_text = if has_extra_pages {
+                        format!(
+                            "MEMORY CARD SLOTS ({})",
+                            (1 + self.extra_pages.len()) * SLOT_COUNT
+                        )
+                    } else {
+                        "MEMORY CARD SLOTS".to_string()
+                    };
                     ui.label(
-                        RichText::new("MEMORY CARD SLOTS")
+                        RichText::new(header_text)
                             .size(12.0)
                             .color(ACCENT_GOLD)
                             .strong(),
@@ -2310,71 +2580,120 @@ impl eframe::App for KupoApp {
                 });
                 ui.add_space(3.0);
 
-                // Memory Card Slot Selector (2 rows of 5 buttons: Slot 1..10 showing M:x V:y counts)
+                // Memory Card Slot Selector (2 rows of 5 buttons per page; scrollable when Memoria ExtraSave pages exist)
                 if let (Some(ref container), Some(ref save_path)) =
                     (&self.container, &self.save_path)
                 {
-                    egui::Grid::new("memcard_selector_grid")
-                        .num_columns(5)
-                        .spacing([4.0, 4.0])
-                        .show(ui, |ui| {
-                            for s in 0..SLOT_COUNT {
-                                let mut mem_cnt = 0;
-                                let mut van_cnt = 0;
-                                for f in 0..SAVE_COUNT_PER_SLOT {
-                                    if let Some(p) = container.get_preview(s, f) {
-                                        if p.is_valid_block && p.has_data {
-                                            if SaveSlotEditor::memoria_save_path_for(
-                                                save_path, false, s, f,
-                                            )
-                                            .exists()
-                                            {
-                                                mem_cnt += 1;
-                                            } else {
-                                                van_cnt += 1;
+                    let has_extra_pages = !self.extra_pages.is_empty();
+                    let mut pages: Vec<(usize, &VanillaSaveContainer, &std::path::Path, String)> =
+                        Vec::with_capacity(1 + self.extra_pages.len());
+                    pages.push((0, container, save_path.as_path(), self.page_display_label(0)));
+                    for (&page_idx, pg) in &self.extra_pages {
+                        pages.push((
+                            page_idx,
+                            &pg.container,
+                            pg.save_path.as_path(),
+                            self.page_display_label(page_idx),
+                        ));
+                    }
+
+                    let active_card = &mut self.active_memory_card;
+                    let mut draw_page_grid = |ui: &mut egui::Ui,
+                                          page_idx: usize,
+                                          page_container: &VanillaSaveContainer,
+                                          page_save_path: &std::path::Path| {
+                        egui::Grid::new(("memcard_selector_grid", page_idx))
+                            .num_columns(5)
+                            .spacing([4.0, 4.0])
+                            .show(ui, |ui| {
+                                for local_s in 0..SLOT_COUNT {
+                                    let global_s = page_idx * SLOT_COUNT + local_s;
+                                    let mut mem_cnt = 0;
+                                    let mut van_cnt = 0;
+                                    for f in 0..SAVE_COUNT_PER_SLOT {
+                                        if let Some(p) = page_container.get_preview(local_s, f) {
+                                            if p.is_valid_block && p.has_data {
+                                                if SaveSlotEditor::memoria_save_path_for(
+                                                    page_save_path,
+                                                    false,
+                                                    local_s,
+                                                    f,
+                                                )
+                                                .exists()
+                                                {
+                                                    mem_cnt += 1;
+                                                } else {
+                                                    van_cnt += 1;
+                                                }
                                             }
                                         }
                                     }
+                                    let selected = *active_card == global_s;
+                                    let sub = if mem_cnt > 0 && van_cnt > 0 {
+                                        format!("{}M/{}V", mem_cnt, van_cnt)
+                                    } else if mem_cnt > 0 {
+                                        format!("{} Mem", mem_cnt)
+                                    } else if van_cnt > 0 {
+                                        format!("{} Norm", van_cnt)
+                                    } else {
+                                        "Empty".to_string()
+                                    };
+                                    let label = format!("Slot {}\n{}", global_s + 1, sub);
+                                    let col = if mem_cnt > 0 {
+                                        ACCENT_BLUE
+                                    } else if van_cnt > 0 {
+                                        ACCENT_GOLD
+                                    } else {
+                                        TEXT_SECONDARY
+                                    };
+                                    if ui
+                                        .add_sized(
+                                            [50.0, 34.0],
+                                            egui::SelectableLabel::new(
+                                                selected,
+                                                RichText::new(label).size(10.5).color(if selected {
+                                                    Color32::WHITE
+                                                } else {
+                                                    col
+                                                }),
+                                            ),
+                                        )
+                                        .clicked()
+                                    {
+                                        *active_card = global_s;
+                                    }
+                                    if (local_s + 1) % 5 == 0 {
+                                        ui.end_row();
+                                    }
                                 }
-                                let selected = self.active_memory_card == s;
-                                let sub = if mem_cnt > 0 && van_cnt > 0 {
-                                    format!("{}M/{}V", mem_cnt, van_cnt)
-                                } else if mem_cnt > 0 {
-                                    format!("{} Mem", mem_cnt)
-                                } else if van_cnt > 0 {
-                                    format!("{} Norm", van_cnt)
-                                } else {
-                                    "Empty".to_string()
-                                };
-                                let label = format!("Slot {}\n{}", s + 1, sub);
-                                let col = if mem_cnt > 0 {
-                                    ACCENT_BLUE
-                                } else if van_cnt > 0 {
-                                    ACCENT_GOLD
-                                } else {
-                                    TEXT_SECONDARY
-                                };
-                                if ui
-                                    .add_sized(
-                                        [50.0, 34.0],
-                                        egui::SelectableLabel::new(
-                                            selected,
-                                            RichText::new(label).size(10.5).color(if selected {
-                                                Color32::WHITE
-                                            } else {
-                                                col
-                                            }),
-                                        ),
-                                    )
-                                    .clicked()
+                            });
+                    };
+
+                    if has_extra_pages {
+                        ScrollArea::vertical()
+                            .id_salt("memcard_slots_scroll")
+                            .max_height(132.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                for (idx, (page_idx, page_container, page_save_path, page_label)) in
+                                    pages.iter().enumerate()
                                 {
-                                    self.active_memory_card = s;
+                                    if idx > 0 {
+                                        ui.add_space(4.0);
+                                    }
+                                    ui.label(
+                                        RichText::new(page_label)
+                                            .size(10.0)
+                                            .color(TEXT_SECONDARY)
+                                            .strong(),
+                                    );
+                                    draw_page_grid(ui, *page_idx, page_container, page_save_path);
                                 }
-                                if (s + 1) % 5 == 0 {
-                                    ui.end_row();
-                                }
-                            }
-                        });
+                            });
+                    } else if let Some((page_idx, page_container, page_save_path, _)) = pages.first()
+                    {
+                        draw_page_grid(ui, *page_idx, page_container, page_save_path);
+                    }
                 }
 
                 ui.add_space(4.0);
@@ -2401,30 +2720,36 @@ impl eframe::App for KupoApp {
 
                 let mut click_target: Option<(bool, usize, usize)> = None;
 
-                if let (Some(ref container), Some(ref save_path)) =
-                    (&self.container, &self.save_path)
-                {
-                    let slot = self.active_memory_card.min(SLOT_COUNT - 1);
+                if let (Some(_), Some(ref base_save_path)) = (&self.container, &self.save_path) {
+                    let slot = self.active_memory_card;
 
                     // Partition files in the selected slot into Memoria Extended vs Normal Vanilla
                     let mut memoria_files = Vec::new();
                     let mut vanilla_files = Vec::new();
 
-                    for save in 0..SAVE_COUNT_PER_SLOT {
-                        let Some(prev) = container.get_preview(slot, save) else {
-                            continue;
-                        };
-                        let occupied = prev.is_valid_block && prev.has_data;
-                        if !occupied && !self.show_empty_files {
-                            continue;
-                        }
-                        let has_mem =
-                            SaveSlotEditor::memoria_save_path_for(save_path, false, slot, save)
-                                .exists();
-                        if has_mem {
-                            memoria_files.push((save, prev, occupied));
-                        } else {
-                            vanilla_files.push((save, prev, occupied));
+                    if let Some((slot_container, slot_save_path, local_slot)) =
+                        self.page_and_save_for_slot(slot)
+                    {
+                        for save in 0..SAVE_COUNT_PER_SLOT {
+                            let Some(prev) = slot_container.get_preview(local_slot, save) else {
+                                continue;
+                            };
+                            let occupied = prev.is_valid_block && prev.has_data;
+                            if !occupied && !self.show_empty_files {
+                                continue;
+                            }
+                            let has_mem = SaveSlotEditor::memoria_save_path_for(
+                                slot_save_path,
+                                false,
+                                local_slot,
+                                save,
+                            )
+                            .exists();
+                            if has_mem {
+                                memoria_files.push((save, prev, occupied));
+                            } else {
+                                vanilla_files.push((save, prev, occupied));
+                            }
                         }
                     }
 
@@ -2432,10 +2757,14 @@ impl eframe::App for KupoApp {
                         .id_salt("save_files_scroll")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            // Autosave entry at top
-                            let auto_mem =
-                                SaveSlotEditor::memoria_save_path_for(save_path, true, 0, 0)
-                                    .exists();
+                            // Autosave entry at top (always stored on Page 0)
+                            let auto_mem = SaveSlotEditor::memoria_save_path_for(
+                                base_save_path,
+                                true,
+                                0,
+                                0,
+                            )
+                            .exists();
                             let show_auto = match self.save_type_filter {
                                 SaveTypeFilter::All => true,
                                 SaveTypeFilter::MemoriaOnly => auto_mem,
@@ -2513,18 +2842,20 @@ impl eframe::App for KupoApp {
                                                         );
                                                     }
                                                 });
-                                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                    ui.label(
-                                                        RichText::new(format_duration_hms(prev.play_duration as u64))
-                                                            .size(11.0)
-                                                            .color(TEXT_SECONDARY),
-                                                    );
-                                                    ui.label(RichText::new("•").size(10.0).color(TEXT_SECONDARY));
-                                                    ui.label(
-                                                        RichText::new(format!("{} Gil", prev.gil))
-                                                            .size(11.0)
-                                                            .color(ACCENT_GOLD),
-                                                    );
+                                                ui.horizontal(|ui| {
+                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                        ui.label(
+                                                            RichText::new(format_duration_hms(prev.play_duration as u64))
+                                                                .size(11.0)
+                                                                .color(TEXT_SECONDARY),
+                                                        );
+                                                        ui.label(RichText::new("•").size(10.0).color(TEXT_SECONDARY));
+                                                        ui.label(
+                                                            RichText::new(format!("{} Gil", prev.gil))
+                                                                .size(11.0)
+                                                                .color(ACCENT_GOLD),
+                                                        );
+                                                    });
                                                 });
                                             }
                                         }
@@ -3841,20 +4172,36 @@ impl KupoApp {
                                         ui.label(RichText::new(mp.display().to_string()).size(9.5).color(p.text_secondary).monospace());
                                         ui.add_space(3.0);
                                     }
-                                    if let Some(ref sp) = self.save_path {
+                                    let display_sp = if report.is_autosave {
+                                        self.save_path.as_deref()
+                                    } else {
+                                        self.page_and_save_for_slot(report.slot_id)
+                                            .map(|(_, p, _)| p)
+                                            .or(self.save_path.as_deref())
+                                    };
+                                    if let Some(sp) = display_sp {
                                         let fname = sp.file_name().and_then(|f| f.to_str()).unwrap_or("SavedData_ww.dat");
                                         ui.horizontal(|ui| {
                                             ui.label(RichText::new("2. Base Game Container:").size(11.0).color(p.text_secondary).strong());
                                             ui.label(RichText::new(format!("{} (Slot {}, File {:02} synced)", fname, report.slot_id + 1, report.save_id + 1)).size(11.0).color(p.text_secondary).monospace());
                                         });
                                     }
-                                } else if let Some(ref sp) = self.save_path {
-                                    let fname = sp.file_name().and_then(|f| f.to_str()).unwrap_or("SavedData_ww.dat");
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new("Base Game Container:").size(11.0).color(p.text_secondary).strong());
-                                        ui.label(RichText::new(format!("{} (Slot {}, File {:02})", fname, report.slot_id + 1, report.save_id + 1)).size(11.0).color(p.text_primary).strong().monospace());
-                                    });
-                                    ui.label(RichText::new(sp.display().to_string()).size(9.5).color(p.text_secondary).monospace());
+                                } else {
+                                    let display_sp = if report.is_autosave {
+                                        self.save_path.as_deref()
+                                    } else {
+                                        self.page_and_save_for_slot(report.slot_id)
+                                            .map(|(_, p, _)| p)
+                                            .or(self.save_path.as_deref())
+                                    };
+                                    if let Some(sp) = display_sp {
+                                        let fname = sp.file_name().and_then(|f| f.to_str()).unwrap_or("SavedData_ww.dat");
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new("Base Game Container:").size(11.0).color(p.text_secondary).strong());
+                                            ui.label(RichText::new(format!("{} (Slot {}, File {:02})", fname, report.slot_id + 1, report.save_id + 1)).size(11.0).color(p.text_primary).strong().monospace());
+                                        });
+                                        ui.label(RichText::new(sp.display().to_string()).size(9.5).color(p.text_secondary).monospace());
+                                    }
                                 }
 
                                 ui.add_space(4.0);
@@ -4039,10 +4386,12 @@ impl KupoApp {
                         });
 
                         ui.add_space(8.0);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button(RichText::new("Done").strong()).clicked() {
-                                dismiss = true;
-                            }
+                        ui.horizontal(|ui| {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.button(RichText::new("Done").strong()).clicked() {
+                                    dismiss = true;
+                                }
+                            });
                         });
                     });
             });
