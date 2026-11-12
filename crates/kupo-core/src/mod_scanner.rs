@@ -292,6 +292,8 @@ pub struct ModEnvironment {
     pub items: BTreeMap<i32, ItemDef>,
     pub active_abilities: BTreeMap<i32, String>,
     pub support_abilities: BTreeMap<i32, SupportAbilityDef>,
+    /// Active runtime SA gem cost modifier (e.g. `("KupoGemSATweak/Features/Tweaks/AbilityCost1", "Cost1")`).
+    pub sa_gem_cost_tweak: Option<(String, String)>,
     pub rare_item_names: BTreeMap<i32, String>,
     pub rare_item_sources: BTreeMap<i32, String>,
     pub card_names: BTreeMap<i32, String>,
@@ -526,6 +528,9 @@ impl ModEnvironment {
                 }
             }
         }
+
+        // 3B-bis. Apply runtime KupoGemSATweak (Kupo.ini AbilityCostMode) overrides across active layers
+        env.apply_ability_cost_tweaks(&layered_roots);
 
         // 3C. Re-sync gem costs and names for all character learnable abilities
         env.sync_support_ability_gems();
@@ -1372,6 +1377,49 @@ impl ModEnvironment {
         raw_id.to_string()
     }
 
+    pub fn apply_ability_cost_tweaks(&mut self, layered_roots: &[(String, PathBuf)]) {
+        let mut active_override: Option<(String, AbilityCostMode)> = None;
+        for (mod_name, root_dir) in layered_roots {
+            let kupo_ini = root_dir.join("Kupo.ini");
+            if kupo_ini.exists() {
+                if let Ok(Some(mode)) = parse_kupo_ini_ability_cost_mode(&kupo_ini) {
+                    active_override = Some((mod_name.clone(), mode));
+                    continue;
+                }
+            }
+            if let Some(mode) = infer_kupo_gem_tweak_mode_from_folder(mod_name) {
+                active_override = Some((mod_name.clone(), mode));
+            }
+        }
+
+        let Some((mod_name, mode)) = active_override else {
+            self.sa_gem_cost_tweak = None;
+            return;
+        };
+        if mode == AbilityCostMode::Default {
+            self.sa_gem_cost_tweak = None;
+            return;
+        }
+
+        self.sa_gem_cost_tweak = Some((mod_name, mode.label().to_string()));
+        for sa in self.support_abilities.values_mut() {
+            sa.gems_count = mode.transform_cost(sa.gems_count);
+        }
+    }
+
+    /// Computes deduplicated Magic Stones (GemsCount) currently used by a character's equipped Support Abilities.
+    pub fn compute_sa_gems_used(&self, ch: &crate::model::CharacterRecord) -> i32 {
+        ch.equipped_sa_ids()
+            .into_iter()
+            .map(|id| {
+                self.support_abilities
+                    .get(&id)
+                    .map(|sa| sa.gems_count)
+                    .unwrap_or(0)
+            })
+            .sum()
+    }
+
     pub fn sync_support_ability_gems(&mut self) {
         for list in self.character_learnable_abilities.values_mut() {
             for abil in list.iter_mut() {
@@ -1647,6 +1695,113 @@ pub fn rare_item_canonical_note(id: i32) -> Option<&'static str> {
         66 => Some("Bottom-Right Piece (6/6)"),
         _ => None,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AbilityCostMode {
+    Default,
+    Cost1,
+    Cost5,
+    Half,
+    Double,
+    Disabled,
+}
+
+impl AbilityCostMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            AbilityCostMode::Default => "Default",
+            AbilityCostMode::Cost1 => "Cost 1",
+            AbilityCostMode::Cost5 => "Cost 5",
+            AbilityCostMode::Half => "Half",
+            AbilityCostMode::Double => "Double",
+            AbilityCostMode::Disabled => "Disabled (99)",
+        }
+    }
+
+    /// Matches `KupoGemSaTweakScript.ApplyAbilityCostTweak` rounding & transforms.
+    pub fn transform_cost(self, base_cost: i32) -> i32 {
+        match self {
+            AbilityCostMode::Default => base_cost,
+            AbilityCostMode::Cost1 => 1,
+            AbilityCostMode::Cost5 => 5,
+            AbilityCostMode::Half => {
+                // Unity Mathf.RoundToInt uses midpoint-to-even rounding on base_cost / 2.0f
+                let half_floor = base_cost.div_euclid(2);
+                let rem = base_cost.rem_euclid(2);
+                let rounded = if rem == 0 {
+                    half_floor
+                } else if half_floor % 2 == 0 {
+                    half_floor
+                } else {
+                    half_floor + 1
+                };
+                rounded.max(1)
+            }
+            AbilityCostMode::Double => base_cost.saturating_mul(2),
+            AbilityCostMode::Disabled => 99,
+        }
+    }
+}
+
+fn parse_ability_cost_mode_value(raw: &str) -> Option<AbilityCostMode> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "default" => Some(AbilityCostMode::Default),
+        "cost1" | "1" => Some(AbilityCostMode::Cost1),
+        "cost5" | "5" => Some(AbilityCostMode::Cost5),
+        "half" => Some(AbilityCostMode::Half),
+        "double" | "dbl" => Some(AbilityCostMode::Double),
+        "disabled" => Some(AbilityCostMode::Disabled),
+        _ => None,
+    }
+}
+
+fn infer_kupo_gem_tweak_mode_from_folder(mod_name: &str) -> Option<AbilityCostMode> {
+    let lower = mod_name.replace('\\', "/").to_ascii_lowercase();
+    if !lower.starts_with("kupogemsatweak/features/") {
+        return None;
+    }
+    if lower.contains("abilitydefault") {
+        Some(AbilityCostMode::Default)
+    } else if lower.contains("abilitycost5") {
+        Some(AbilityCostMode::Cost5)
+    } else if lower.contains("abilityhalf") {
+        Some(AbilityCostMode::Half)
+    } else if lower.contains("abilitydbl") {
+        Some(AbilityCostMode::Double)
+    } else if lower.contains("abilitydisabled") {
+        Some(AbilityCostMode::Disabled)
+    } else if lower.contains("ability") {
+        Some(AbilityCostMode::Cost1)
+    } else {
+        None
+    }
+}
+
+/// Parses `AbilityCostMode = ...` from a `Kupo.ini` configuration file.
+pub fn parse_kupo_ini_ability_cost_mode(ini_path: &Path) -> Result<Option<AbilityCostMode>> {
+    let text = std::fs::read_to_string(ini_path)?;
+    for raw_line in text.lines() {
+        let line = raw_line.trim_start_matches('\u{feff}').trim();
+        if line.is_empty() || line.starts_with(';') || line.starts_with('#') || line.starts_with('[') {
+            continue;
+        }
+        if let Some((raw_k, raw_v)) = line.split_once('=') {
+            if raw_k.trim().eq_ignore_ascii_case("AbilityCostMode") {
+                let cleaned = raw_v
+                    .split(';')
+                    .next()
+                    .unwrap_or(raw_v)
+                    .split('#')
+                    .next()
+                    .unwrap_or(raw_v)
+                    .trim()
+                    .trim_matches('"');
+                return Ok(parse_ability_cost_mode_value(cleaned));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Parses `[Mod] FolderNames = "ModA", "ModB"` from `Memoria.ini`.

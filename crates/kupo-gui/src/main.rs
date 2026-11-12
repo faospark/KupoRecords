@@ -4720,10 +4720,16 @@ impl KupoApp {
                             ch.status = 0;
                         }
                         if ui.button("99 Magic Stones").clicked() {
-                            ch.cur_capa = 99;
                             ch.max_capa = 99;
-                            ch.basis_capa = 99;
                             ch.basis_max_capa = 99;
+                            let rem = if self.sa_auto_sync_stones {
+                                let used = self.mod_env.compute_sa_gems_used(ch);
+                                (99 - used).max(0) as u32
+                            } else {
+                                99
+                            };
+                            ch.cur_capa = rem;
+                            ch.basis_capa = rem;
                         }
                         if ui.button("Master All AP").clicked() {
                             if let Some(ref list) = learnable_abilities {
@@ -5150,28 +5156,8 @@ impl KupoApp {
                                 .collect()
                         };
 
-                    // Compute total gems used by equipped abilities
-                    let mut total_gems_used = 0i32;
-                    for &sa_id in &ch.sa_extended {
-                        total_gems_used += self
-                            .mod_env
-                            .support_abilities
-                            .get(&sa_id)
-                            .map(|sa| sa.gems_count)
-                            .unwrap_or(0);
-                    }
-                    for id in 0..64 {
-                        if (ch.sa[(id / 32) as usize] & (1u32 << (id % 32))) != 0 {
-                            if !ch.sa_extended.contains(&id) {
-                                total_gems_used += self
-                                    .mod_env
-                                    .support_abilities
-                                    .get(&id)
-                                    .map(|sa| sa.gems_count)
-                                    .unwrap_or(0);
-                            }
-                        }
-                    }
+                    // Compute total gems used across all unique equipped abilities (matching ModEnvironment + Memoria rules)
+                    let total_gems_used = self.mod_env.compute_sa_gems_used(ch);
 
                     let learned_count = sa_items
                         .iter()
@@ -5216,6 +5202,14 @@ impl KupoApp {
                             ch.cur_capa = (ch.max_capa as i32 - total_gems_used).max(0) as u32;
                         }
                         ui.checkbox(&mut self.sa_auto_sync_stones, "Auto-sync");
+                        if let Some((ref tweak_mod, ref mode_label)) = self.mod_env.sa_gem_cost_tweak {
+                            ui.label(
+                                RichText::new(format!("[{}]", mode_label))
+                                    .size(11.0)
+                                    .color(ACCENT_GOLD),
+                            )
+                            .on_hover_text(format!("Active Support Ability gem cost modifier: {}", tweak_mod));
+                        }
 
                         ui.separator();
                         ui.label(
@@ -5261,12 +5255,7 @@ impl KupoApp {
                                 }
                             }
                             if self.sa_auto_sync_stones {
-                                let mut used = 0i32;
-                                for id in 0..64 {
-                                    if ch.is_sa_equipped(id) {
-                                        used += self.mod_env.support_abilities.get(&id).map(|sa| sa.gems_count).unwrap_or(0);
-                                    }
-                                }
+                                let used = self.mod_env.compute_sa_gems_used(ch);
                                 ch.cur_capa = (ch.max_capa as i32 - used).max(0) as u32;
                             }
                         }
@@ -5356,11 +5345,8 @@ impl KupoApp {
                                         if ui.checkbox(&mut is_equipped, "").changed() {
                                             ch.set_sa_equipped(sa_id, is_equipped);
                                             if self.sa_auto_sync_stones {
-                                                if is_equipped {
-                                                    ch.cur_capa = ch.cur_capa.saturating_sub(gems as u32);
-                                                } else {
-                                                    ch.cur_capa = (ch.cur_capa + gems as u32).min(ch.max_capa);
-                                                }
+                                                let used = self.mod_env.compute_sa_gems_used(ch);
+                                                ch.cur_capa = (ch.max_capa as i32 - used).max(0) as u32;
                                             }
                                         }
                                     });

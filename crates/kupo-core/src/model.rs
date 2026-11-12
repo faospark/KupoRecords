@@ -140,6 +140,23 @@ impl CharacterRecord {
         }
     }
 
+    /// Returns all currently equipped Support Ability IDs, deduplicated across
+    /// `sa_extended` and the 64-bit `sa` mask.
+    pub fn equipped_sa_ids(&self) -> Vec<i32> {
+        let mut ids = BTreeSet::new();
+        for &id in &self.sa_extended {
+            ids.insert(id);
+        }
+        for id in 0..64 {
+            let word = (id / 32) as usize;
+            let bit = id % 32;
+            if (self.sa[word] & (1u32 << bit)) != 0 {
+                ids.insert(id);
+            }
+        }
+        ids.into_iter().collect()
+    }
+
     /// Checks if a Support Ability is currently equipped.
     pub fn is_sa_equipped(&self, sa_id: i32) -> bool {
         if self.sa_extended.contains(&sa_id) {
@@ -840,7 +857,9 @@ impl SaveSlotEditor {
         if let Some(sa_ext_arr) = pnode.get("sa_extended").and_then(|n| n.as_array()) {
             for n in sa_ext_arr {
                 if let Some(id) = n.as_i32() {
-                    sa_extended.push(id);
+                    if !sa_extended.contains(&id) {
+                        sa_extended.push(id);
+                    }
                     if (0..64).contains(&id) {
                         sa[(id / 32) as usize] |= 1u32 << (id % 32);
                     }

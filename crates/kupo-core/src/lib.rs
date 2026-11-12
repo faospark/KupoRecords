@@ -319,5 +319,53 @@ mod tests {
         assert!(test_char.is_sa_equipped(11));
         test_char.set_sa_equipped(11, false);
         assert!(!test_char.is_sa_equipped(11));
+
+        // Verify equipped_sa_ids deduplication across sa_extended and sa bitmask (including >= 64)
+        test_char.sa_extended = vec![2, 2, 10001];
+        test_char.sa = [1u32 << 2 | (1u32 << 3), 0];
+        assert_eq!(test_char.equipped_sa_ids(), vec![2, 3, 10001]);
+
+        // Verify AbilityCostMode transforms match KupoGemSaTweakScript (half rounds ties to even, min 1)
+        use crate::mod_scanner::AbilityCostMode;
+        assert_eq!(AbilityCostMode::Cost1.transform_cost(15), 1);
+        assert_eq!(AbilityCostMode::Cost5.transform_cost(15), 5);
+        assert_eq!(AbilityCostMode::Half.transform_cost(1), 1);
+        assert_eq!(AbilityCostMode::Half.transform_cost(3), 2);
+        assert_eq!(AbilityCostMode::Half.transform_cost(5), 2);
+        assert_eq!(AbilityCostMode::Half.transform_cost(7), 4);
+        assert_eq!(AbilityCostMode::Half.transform_cost(9), 4);
+        assert_eq!(AbilityCostMode::Double.transform_cost(9), 18);
+        assert_eq!(AbilityCostMode::Disabled.transform_cost(9), 99);
+
+        // Verify real Memoria save (SavedData_ww_Memoria_9_6.dat) magic stone totals match max_capa - cur_capa
+        let mem_save_path = Path::new(SAMPLE_MEMORIA_SAVE);
+        let vpath = Path::new(SAMPLE_VANILLA_SAVE);
+        if mem_save_path.exists() && vpath.exists() {
+            let container = VanillaSaveContainer::load_from_file(vpath).unwrap();
+            let preview = container.get_preview(9, 6).unwrap().clone();
+            let vanilla_block = container.load_save_block(false, 9, 6).unwrap().unwrap();
+            let memoria_node = SimpleJsonNode::load_from_file(mem_save_path).unwrap();
+            let editor = SaveSlotEditor::from_parts(
+                false,
+                9,
+                6,
+                vanilla_block,
+                preview,
+                Some(memoria_node),
+                Some(mem_save_path.to_path_buf()),
+            );
+            for ch in &editor.characters {
+                let used = env.compute_sa_gems_used(ch);
+                assert_eq!(
+                    used as u32,
+                    ch.max_capa - ch.cur_capa,
+                    "{} used gems ({}) should match max_capa - cur_capa ({} - {})",
+                    ch.name,
+                    used,
+                    ch.max_capa,
+                    ch.cur_capa
+                );
+            }
+        }
     }
 }
