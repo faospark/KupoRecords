@@ -1573,6 +1573,19 @@ fn draw_sprite_portrait(
     }
 }
 
+fn draw_mod_source_cell(ui: &mut egui::Ui, src_mod: &str, modded_col: Color32, base_col: Color32) {
+    let is_modded = !src_mod.starts_with("Base ");
+    ui.add(
+        egui::Label::new(
+            RichText::new(src_mod)
+                .size(11.5)
+                .color(if is_modded { modded_col } else { base_col }),
+        )
+        .truncate(),
+    )
+    .on_hover_text(src_mod);
+}
+
 fn format_duration_hms(secs: u64) -> String {
     let h = secs / 3600;
     let m = (secs % 3600) / 60;
@@ -4903,6 +4916,7 @@ impl KupoApp {
                                     || def.name.to_ascii_lowercase().contains(&q)
                                     || def.raw_code.to_ascii_lowercase().contains(&q)
                                     || def.ability_id.to_string().contains(&q)
+                                    || def.source_mod.to_ascii_lowercase().contains(&q)
                             })
                             .map(|(i, _)| i)
                             .collect();
@@ -4915,8 +4929,9 @@ impl KupoApp {
                             .column(Column::exact(75.0))
                             .column(Column::exact(200.0))
                             .column(Column::exact(135.0))
+                            .column(Column::exact(185.0))
+                            .column(Column::exact(95.0))
                             .column(Column::remainder())
-                            .column(Column::exact(120.0))
                             .max_scroll_height(avail_h)
                             .header(24.0, |mut header| {
                                 header.col(|ui| {
@@ -4945,6 +4960,13 @@ impl KupoApp {
                                 header.col(|ui| {
                                     ui.label(
                                         RichText::new("Quick Action")
+                                            .color(TEXT_SECONDARY)
+                                            .strong(),
+                                    );
+                                });
+                                header.col(|ui| {
+                                    ui.label(
+                                        RichText::new("Mod Source")
                                             .color(TEXT_SECONDARY)
                                             .strong(),
                                     );
@@ -5023,6 +5045,14 @@ impl KupoApp {
                                         if ui.small_button("0").clicked() {
                                             ch.set_ability_ap(csv_idx, &def.raw_code, def.raw_id, 0);
                                         }
+                                    });
+                                    row.col(|ui| {
+                                        draw_mod_source_cell(
+                                            ui,
+                                            &def.source_mod,
+                                            ACCENT_BLUE,
+                                            TEXT_SECONDARY,
+                                        );
                                     });
                                 });
                             });
@@ -5232,11 +5262,12 @@ impl KupoApp {
                     let filtered_indices: Vec<usize> = sa_items
                         .iter()
                         .enumerate()
-                        .filter(|(_, (_, sa_id, _, name, _, _, _))| {
+                        .filter(|(_, (_, sa_id, _, name, _, _, src_mod))| {
                             q.is_empty()
                                 || name.to_ascii_lowercase().contains(&q)
                                 || format!("sa:{}", sa_id).contains(&q)
                                 || sa_id.to_string().contains(&q)
+                                || src_mod.to_ascii_lowercase().contains(&q)
                         })
                         .map(|(i, _)| i)
                         .collect();
@@ -5250,8 +5281,9 @@ impl KupoApp {
                         .column(Column::exact(82.0))
                         .column(Column::exact(190.0))
                         .column(Column::exact(135.0))
+                        .column(Column::exact(175.0))
+                        .column(Column::exact(68.0))
                         .column(Column::remainder())
-                        .column(Column::exact(100.0))
                         .max_scroll_height(avail_h)
                         .header(24.0, |mut header| {
                             header.col(|ui| {
@@ -5274,6 +5306,9 @@ impl KupoApp {
                             });
                             header.col(|ui| {
                                 ui.label(RichText::new("Action").color(TEXT_SECONDARY).strong());
+                            });
+                            header.col(|ui| {
+                                ui.label(RichText::new("Mod Source").color(TEXT_SECONDARY).strong());
                             });
                         })
                         .body(|body| {
@@ -5400,6 +5435,9 @@ impl KupoApp {
                                             }
                                         }
                                     }
+                                });
+                                row.col(|ui| {
+                                    draw_mod_source_cell(ui, src_mod, ACCENT_BLUE, TEXT_SECONDARY);
                                 });
                             });
                         });
